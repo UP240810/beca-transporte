@@ -1,3 +1,13 @@
+const { IS_PROD } = require("./config");
+
+// ⚠️ Este script BORRA todas las tablas y crea cuentas demo con una contraseña conocida.
+// Es solo para desarrollo. En producción se omite (a menos que se fuerce a propósito).
+if (IS_PROD && process.env.ALLOW_SEED !== "1") {
+  console.log("[seed] NODE_ENV=production: se omite la semilla para no borrar datos reales.");
+  console.log("[seed] (Si de verdad quieres reiniciar la BD de demo, corre con ALLOW_SEED=1.)");
+  process.exit(0);
+}
+
 const bcrypt = require("bcryptjs");
 const db = require("./db");
 
@@ -87,8 +97,10 @@ function seed() {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 30)
     `).run(usuarioId, nombre, apellidos, telefono, correo, escuela, carrera, grado, matricula, viajesRestantes).lastInsertRowid;
 
-    const insertAR = db.prepare(`INSERT INTO alumno_rutas (alumno_id, ruta_id, orden) VALUES (?, ?, ?)`);
-    rutas.forEach((rutaId, i) => insertAR.run(alumnoId, rutaId, i + 1));
+    // Saldo por ruta: cada tramo arranca con los mismos viajes; el total es la suma
+    const insertAR = db.prepare(`INSERT INTO alumno_rutas (alumno_id, ruta_id, orden, viajes_restantes) VALUES (?, ?, ?, ?)`);
+    rutas.forEach((rutaId, i) => insertAR.run(alumnoId, rutaId, i + 1, viajesRestantes));
+    db.prepare(`UPDATE alumnos SET viajes_restantes = ? WHERE id = ?`).run(viajesRestantes * rutas.length, alumnoId);
     return alumnoId;
   }
 

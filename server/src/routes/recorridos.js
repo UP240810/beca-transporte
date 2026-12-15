@@ -27,7 +27,7 @@ function resumenRecorrido(rec) {
   `).get(rec.operador_usuario_id);
   const filas = db.prepare(`
     SELECT vc.id, vc.resultado, vc.creado_en, a.matricula, a.nombre, a.apellidos,
-           r.nombre AS ruta, r.costo_por_viaje
+           r.nombre AS ruta, COALESCE(vc.costo_boleto, r.costo_por_viaje) AS costo_por_viaje
     FROM viajes_consumidos vc
     JOIN alumnos a ON a.id = vc.alumno_id
     LEFT JOIN rutas r ON r.id = vc.ruta_id

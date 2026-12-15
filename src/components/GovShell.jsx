@@ -1,20 +1,20 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useStaffSesion } from "../context/StaffSesionContext";
 import {
-  Menu, X, GraduationCap, ShieldCheck, Wallet, Bus, FileSpreadsheet,
+  Menu, X, GraduationCap, FileText, ClipboardList, HelpCircle, KeyRound,
   Accessibility, Plus, Minus, Contrast, RotateCcw,
 } from "lucide-react";
 import { C } from "../theme";
 import BrandLogos from "./BrandLogos";
 
 const ACCESOS = [
-  { to: "/alumno/login", icon: GraduationCap, t: "Beneficiario", d: "Estudiante becado" },
-  { to: "/admin/login", icon: ShieldCheck, t: "Desarrollo Social", d: "Solicitudes y credenciales" },
-  { to: "/recarga/login", icon: Wallet, t: "Ventanilla de cobros", d: "Recargas y tickets" },
-  { to: "/recaudacion/login", icon: FileSpreadsheet, t: "Recaudación", d: "Reportes y cortes" },
-  { to: "/camionero/login", icon: Bus, t: "Chofer", d: "Validación en ruta" },
-  { to: "/transportistas/login", icon: ShieldCheck, t: "Admin transportistas", d: "Viajes por unidad" },
+  { to: "/solicitud", icon: FileText, t: "Solicitar beca", d: "Llena tu solicitud en línea" },
+  { to: "/como-aplicar", icon: ClipboardList, t: "Cómo aplicar", d: "Requisitos y pasos" },
+  { to: "/alumno/login", icon: GraduationCap, t: "Mi pase digital", d: "Saldo, historial y QR" },
+  { to: "/ayuda", icon: HelpCircle, t: "Ayuda y FAQ", d: "Dudas frecuentes y reporte de fallas" },
+  { to: "/recuperar", icon: KeyRound, t: "Recuperar contraseña", d: "Si olvidaste tu acceso" },
 ];
 
 export function GovHeader({ compact = false }) {
@@ -96,8 +96,8 @@ export function GovHeader({ compact = false }) {
             }}
           >
             <div style={{ padding: "12px 16px", background: C.paper, borderBottom: `1px solid ${C.paperDim}` }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: C.navy, letterSpacing: 0.6 }}>ACCESOS AL SISTEMA</div>
-              <div style={{ fontSize: 14, color: "#6b7785", marginTop: 2 }}>Elige tu área para iniciar sesión</div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: C.navy, letterSpacing: 0.6 }}>MENÚ</div>
+              <div style={{ fontSize: 14, color: "#6b7785", marginTop: 2 }}>Todo lo que necesitas como estudiante</div>
             </div>
             <nav style={{ padding: 8 }}>
               {ACCESOS.map(({ to, icon: Icon, t, d }) => (
@@ -131,8 +131,8 @@ export function GovHeader({ compact = false }) {
               ))}
             </nav>
             <div style={{ padding: "10px 16px 14px", borderTop: `1px solid ${C.paperDim}` }}>
-              <Link to="/acceso" style={{ fontSize: 14, color: C.busBlue, fontWeight: 600, textDecoration: "none" }}>
-                Ver todos los accesos →
+              <Link to="/" style={{ fontSize: 14, color: C.busBlue, fontWeight: 600, textDecoration: "none" }}>
+                Ir al inicio →
               </Link>
             </div>
           </div>
@@ -180,7 +180,7 @@ export function GovFooter({ flush = false }) {
             <p style={texto}>
               Beca de transporte estudiantil<br />
               Desarrollo Social · Finanzas<br />
-              <Link to="/ayuda" style={{ color: C.skyBlue, fontWeight: 600 }}>Ayuda y FAQ</Link>
+              <Link to="/como-aplicar" style={{ color: C.skyBlue, fontWeight: 600 }}>Cómo aplicar</Link> · <Link to="/ayuda" style={{ color: C.skyBlue, fontWeight: 600 }}>Ayuda y FAQ</Link>
             </p>
           </div>
           <div>
@@ -441,22 +441,49 @@ export const inputStyle = {
 /** Encabezado uniforme para pantallas internas.
  *  Mismo estilo, márgenes y comportamiento que el de la página principal (GovHeader),
  *  pero sin el logo de la presidencia: muestra el título de la pantalla. */
+// Navegación del personal: cada rol puede volver a su pantalla principal desde cualquier página.
+const INICIO_ROL = {
+  desarrollo_social: "/admin", recaudacion: "/recaudacion", ventanilla: "/recarga",
+  camionero: "/camionero", admin_transportistas: "/transportistas",
+};
+const NAV_ROL = {
+  desarrollo_social: [["Solicitudes", "/admin"], ["Alumnos", "/admin/alumnos"], ["Rutas", "/admin/rutas"], ["Problemas", "/admin/bugs"]],
+  recaudacion: [["Reportes", "/recaudacion"], ["Alumnos", "/admin/alumnos"], ["Rutas", "/admin/rutas"], ["Problemas", "/admin/bugs"]],
+};
+
 export function StaffHeader({ title, subtitle, variant = "municipio", userLabel, onLogout, extra, maxWidth = 1200 }) {
   const logoSecretaria = variant === "finanzas" || variant === "desarrollo";
+  const navigate = useNavigate();
+  const { staff } = useStaffSesion();
+  // Los jefes de Recaudación, Transportistas y Desarrollo Social dan de alta a su equipo
+  const daDeAltaEquipo = !!staff?.esJefe && ["recaudacion", "admin_transportistas", "desarrollo_social"].includes(staff.rol);
+  const botonCabecera = { background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", borderRadius: 8, padding: "6px 10px", cursor: "pointer", fontSize: 12 };
+  const { pathname } = useLocation();
+  const actual = pathname === "/admin/solicitudes" ? "/admin" : pathname === "/contabilidad" ? "/recaudacion" : pathname;
+  const nav = staff ? NAV_ROL[staff.rol] : null;
+  const inicio = staff ? INICIO_ROL[staff.rol] : null;
   return (
     <header style={{ position: "sticky", top: 0, zIndex: 50, background: "#fff", boxShadow: "0 2px 12px rgba(0,51,102,0.12)", "--staff-max": `${maxWidth}px` }}>
       <div className="hdr-bar compact staff" style={{ background: C.navy, color: "#fff", minHeight: 64 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "clamp(10px, 2vw, 20px)", minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "clamp(10px, 2vw, 20px)", minWidth: 0, flex: "0 1 auto" }}>
           {logoSecretaria && (
             <BrandLogos variant={variant} onDark height="clamp(84px, 16vw, 132px)" style={{ flexShrink: 0 }} />
           )}
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: "clamp(16px, 2.4vw, 20px)", fontWeight: 700, lineHeight: 1.2, overflowWrap: "anywhere" }}>{title}</div>
-            {subtitle && <div style={{ fontSize: 13, opacity: 0.85, marginTop: 2 }}>{subtitle}</div>}
+            <div style={{ fontSize: "clamp(16px, 2.4vw, 20px)", fontWeight: 700, lineHeight: 1.2, whiteSpace: "nowrap" }}>{title}</div>
+            {subtitle && <div style={{ fontSize: 13, opacity: 0.85, marginTop: 2, minWidth: 140 }}>{subtitle}</div>}
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+        <div className="hdr-acciones" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end", minWidth: 0, flex: "1 1 260px" }}>
           {extra}
+          {nav && nav.map(([txt, ruta]) => (
+            <button key={ruta} type="button" onClick={() => navigate(ruta)} aria-current={actual === ruta ? "page" : undefined}
+              style={{ ...botonCabecera, ...(actual === ruta ? { background: "#fff", color: C.navy, fontWeight: 700 } : null) }}>{txt}</button>
+          ))}
+          {!nav && inicio && actual !== inicio && <button type="button" onClick={() => navigate(inicio)} style={botonCabecera}>Inicio</button>}
+          {staff && daDeAltaEquipo && <button type="button" onClick={() => navigate("/personal")} style={botonCabecera}>Personal</button>}
+          {staff && <button type="button" onClick={() => window.dispatchEvent(new Event("abrir-tutorial-rol"))} style={botonCabecera}>Tutorial</button>}
+          {staff && <button type="button" onClick={() => navigate("/cuenta")} style={botonCabecera}>Mi cuenta</button>}
           {userLabel && <span className="hdr-user" style={{ fontSize: 14, opacity: 0.95 }}>{userLabel}</span>}
           {onLogout && (
             <button

@@ -1,5 +1,6 @@
 const express = require("express");
 const db = require("../db");
+const { TZ, hoyLocal, aLocal, fechaValida } = require("../tiempo");
 const { authRequired } = require("../middleware/auth");
 
 const router = express.Router();
@@ -8,18 +9,15 @@ const router = express.Router();
 const roles = ["contabilidad", "recaudacion"];
 
 function rango(req) {
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyLocal();
   const primerDiaMes = `${hoy.slice(0, 7)}-01`;
   return {
-    desde: req.query.desde || primerDiaMes,
-    hasta: req.query.hasta || hoy,
+    desde: fechaValida(req.query.desde) || primerDiaMes,
+    hasta: fechaValida(req.query.hasta) || hoy,
   };
 }
 
-function celda(v) {
-  const s = String(v ?? "");
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
+const { csvCelda: celda } = require("../csv");
 
 // GET /api/contabilidad/resumen?desde=&hasta=
 router.get("/resumen", authRequired(roles), (req, res) => {
@@ -28,7 +26,13 @@ router.get("/resumen", authRequired(roles), (req, res) => {
   const recargas = db.prepare(`
     SELECT COUNT(*) as n, COALESCE(SUM(viajes),0) as viajes, COALESCE(SUM(monto),0) as monto
     FROM recargas
-    WHERE date(creado_en) BETWEEN date(?) AND date(?)
+    WHERE date(creado_en, ${TZ}) BETWEEN date(?) AND date(?)
+  `).get(desde, hasta);
+
+  const devol = db.prepare(`
+    SELECT COUNT(*) as n, COALESCE(SUM(viajes),0) as viajes, COALESCE(SUM(monto),0) as monto
+    FROM devoluciones
+    WHERE date(creado_en, ${TZ}) BETWEEN date(?) AND date(?)
   `).get(desde, hasta);
 
   const viajes = db.prepare(`
@@ -37,7 +41,7 @@ router.get("/resumen", authRequired(roles), (req, res) => {
       SUM(CASE WHEN resultado != 'valido' THEN 1 ELSE 0 END) as rechazados,
       COUNT(*) as total
     FROM viajes_consumidos
-    WHERE date(creado_en) BETWEEN date(?) AND date(?)
+    WHERE date(creado_en, ${TZ}) BETWEEN date(?) AND date(?)
   `).get(desde, hasta);
 
   const porRuta = db.prepare(`
@@ -46,7 +50,7 @@ router.get("/resumen", authRequired(roles), (req, res) => {
       COUNT(*) as total
     FROM viajes_consumidos vc
     JOIN rutas r ON r.id = vc.ruta_id
-    WHERE date(vc.creado_en) BETWEEN date(?) AND date(?)
+    WHERE date(vc.creado_en, ${TZ}) BETWEEN date(?) AND date(?)
     GROUP BY r.id
     ORDER BY validos DESC
   `).all(desde, hasta);
@@ -59,6 +63,12 @@ router.get("/resumen", authRequired(roles), (req, res) => {
       viajesAcreditados: recargas.viajes,
       montoTotal: recargas.monto,
     },
+    devoluciones: {
+      operaciones: devol.n,
+      viajes: devol.viajes,
+      monto: devol.monto,
+    },
+    montoNeto: recargas.monto - devol.monto,
     validaciones: {
       validas: viajes.validos || 0,
       rechazadas: viajes.rechazados || 0,
@@ -77,7 +87,7 @@ router.get("/recargas.csv", authRequired(roles), (req, res) => {
     FROM recargas rec
     JOIN alumnos a ON a.id = rec.alumno_id
     JOIN usuarios u ON u.id = rec.staff_usuario_id
-    WHERE date(rec.creado_en) BETWEEN date(?) AND date(?)
+    WHERE date(rec.creado_en, ${TZ}) BETWEEN date(?) AND date(?)
     ORDER BY rec.creado_en ASC
   `).all(desde, hasta);
 
@@ -88,7 +98,7 @@ router.get("/recargas.csv", authRequired(roles), (req, res) => {
     totalViajes += f.viajes;
     totalMonto += f.monto;
     lineas.push([
-      celda(f.creado_en), celda(f.matricula), celda(`${f.nombre} ${f.apellidos}`),
+      celda(aLocal(f.creado_en)), celda(f.matricula), celda(`${f.nombre} ${f.apellidos}`),
       celda(f.ruta || ""), celda(f.viajes), celda(f.monto), celda(f.atendido_por),
     ].join(","));
   }
@@ -104,13 +114,13 @@ router.get("/recargas.csv", authRequired(roles), (req, res) => {
 router.get("/viajes.csv", authRequired(roles), (req, res) => {
   const { desde, hasta } = rango(req);
   const filas = db.prepare(`
-    SELECT vc.creado_en, a.matricula, a.nombre, a.apellidos, r.nombre as ruta, r.costo_por_viaje,
+    SELECT vc.creado_en, a.matricula, a.nombre, a.apellidos, r.nombre as ruta, COALESCE(vc.costo_boleto, r.costo_por_viaje) AS costo_por_viaje,
            vc.resultado, u.usuario as operador
     FROM viajes_consumidos vc
     JOIN alumnos a ON a.id = vc.alumno_id
     JOIN rutas r ON r.id = vc.ruta_id
     JOIN usuarios u ON u.id = vc.operador_usuario_id
-    WHERE date(vc.creado_en) BETWEEN date(?) AND date(?)
+    WHERE date(vc.creado_en, ${TZ}) BETWEEN date(?) AND date(?)
     ORDER BY vc.creado_en ASC
   `).all(desde, hasta);
 
@@ -118,7 +128,7 @@ router.get("/viajes.csv", authRequired(roles), (req, res) => {
   const lineas = [encabezado.join(",")];
   for (const f of filas) {
     lineas.push([
-      celda(f.creado_en), celda(f.matricula), celda(`${f.nombre} ${f.apellidos}`),
+      celda(aLocal(f.creado_en)), celda(f.matricula), celda(`${f.nombre} ${f.apellidos}`),
       celda(f.ruta), celda(f.resultado), celda(f.costo_por_viaje), celda(f.operador),
     ].join(","));
   }

@@ -36,3 +36,22 @@ export function comprimirImagen(archivo, { maxLado = 480, calidad = 0.75 } = {})
     lector.readAsDataURL(archivo);
   });
 }
+
+// "2026-12-10 01:30:00" (UTC, como lo guarda la base) → "2026-12-09 19:30" en la hora del dispositivo.
+// Antes varias pantallas cortaban el texto tal cual y mostraban la hora UTC (6 horas adelantada).
+export function fechaLocalISO(valor) {
+  if (!valor) return "";
+  const s = String(valor);
+  const iso = s.includes("T") ? s : `${s.replace(" ", "T")}Z`;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return s;
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** Fecha de HOY en la hora del dispositivo, "AAAA-MM-DD" (toISOString daba la de mañana después de las 18:00). */
+export function hoyLocalISO() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}

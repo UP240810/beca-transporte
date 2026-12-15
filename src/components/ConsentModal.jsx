@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { RUTAS_PUBLICAS, bienvenidaVista } from "./BienvenidaVideo";
 import { C } from "../theme";
 
 const CONSENT_KEY = "consent-legal-v1";
@@ -50,9 +51,18 @@ export default function ConsentModal() {
   const [cookiesOk, setCookiesOk] = useState(false);
   const [error, setError] = useState("");
 
+  const { pathname } = useLocation();
   useEffect(() => {
-    if (!hasValidConsent()) setVisible(true);
-  }, []);
+    if (hasValidConsent()) return undefined;
+    // En páginas públicas primero va el video de bienvenida; al terminarlo se piden los términos
+    if (RUTAS_PUBLICAS.includes(pathname) && !bienvenidaVista()) {
+      const mostrar = () => setVisible(true);
+      window.addEventListener("bienvenida-terminada", mostrar, { once: true });
+      return () => window.removeEventListener("bienvenida-terminada", mostrar);
+    }
+    setVisible(true);
+    return undefined;
+  }, [pathname]);
 
   if (!visible) return null;
 
@@ -63,6 +73,7 @@ export default function ConsentModal() {
     }
     saveConsent({ terminos, privacidad, cookies: cookiesOk });
     setVisible(false);
+    window.dispatchEvent(new Event("consent-aceptado"));
   }
 
   return createPortal(

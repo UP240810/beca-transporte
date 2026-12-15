@@ -6,13 +6,14 @@ const db = require("../db");
 const { JWT_SECRET, JWT_EXPIRES_IN, APP_URL } = require("../config");
 const { enviarCorreo } = require("../email");
 const { plantillaRecuperarPassword } = require("../emailTemplates");
-const { crearRateLimiter } = require("../middleware/rateLimit");
+const { crearRateLimiter, loginLimiter } = require("../middleware/rateLimit");
+const { authRequired } = require("../middleware/auth");
 
 const router = express.Router();
 
 function firmarToken(usuario) {
   return jwt.sign(
-    { id: usuario.id, usuario: usuario.usuario, rol: usuario.rol, nombre: usuario.nombre, es_jefe: !!usuario.es_jefe },
+    { id: usuario.id, usuario: usuario.usuario, rol: usuario.rol, nombre: usuario.nombre, es_jefe: !!usuario.es_jefe, tv: Number(usuario.token_version) || 0 },
     JWT_SECRET,
     { expiresIn: JWT_EXPIRES_IN }
   );
@@ -37,12 +38,12 @@ function correoDeCuenta(cuenta) {
 
 // POST /api/auth/alumno/login
 router.post("/alumno/login", (req, res) => {
-  const { usuario, password } = req.body;
-  if (!usuario || !password) {
+  const { usuario, password } = req.body || {};
+  if (!usuario || !password || typeof usuario !== "string" || typeof password !== "string") {
     return res.status(400).json({ error: "Ingresa tu usuario y contraseña." });
   }
 
-  const cuenta = db.prepare(`SELECT * FROM usuarios WHERE usuario = ? AND rol = 'alumno' AND activo = 1`).get(usuario.toLowerCase());
+  const cuenta = db.prepare(`SELECT * FROM usuarios WHERE usuario = ? AND rol = 'alumno' AND activo = 1`).get(usuario.trim().toLowerCase());
   if (!cuenta || !bcrypt.compareSync(password, cuenta.password_hash)) {
     return res.status(401).json({ error: "Usuario o contraseña incorrectos." });
   }
@@ -53,12 +54,12 @@ router.post("/alumno/login", (req, res) => {
 
 // POST /api/auth/staff/login
 router.post("/staff/login", (req, res) => {
-  const { usuario, password, rol } = req.body;
-  if (!usuario || !password || !rol) {
+  const { usuario, password, rol } = req.body || {};
+  if (!usuario || !password || !rol || typeof usuario !== "string" || typeof password !== "string" || typeof rol !== "string") {
     return res.status(400).json({ error: "Ingresa tu usuario y contraseña." });
   }
 
-  const cuenta = db.prepare(`SELECT * FROM usuarios WHERE usuario = ? AND rol = ? AND activo = 1`).get(usuario.toLowerCase(), rol);
+  const cuenta = db.prepare(`SELECT * FROM usuarios WHERE usuario = ? AND rol = ? AND activo = 1`).get(usuario.trim().toLowerCase(), rol);
   if (!cuenta || !bcrypt.compareSync(password, cuenta.password_hash)) {
     return res.status(401).json({ error: "Usuario o contraseña incorrectos." });
   }
@@ -106,7 +107,8 @@ router.post("/recuperar", recuperarLimiter, async (req, res) => {
         nombre: cuenta.nombre || cuenta.usuario,
         link,
       });
-      await enviarCorreo({ to: correo, subject, html });
+      const r = await enviarCorreo({ to: correo, subject, html });
+      if (r.simulado) console.log("🔑 [recuperar: correo simulado] link:", link);
     } catch (err) {
       console.error("Error enviando correo de recuperación:", err.message);
     }
@@ -146,12 +148,48 @@ router.post("/restablecer", recuperarLimiter, (req, res) => {
 
   const hash = bcrypt.hashSync(password, 10);
   const tx = db.transaction(() => {
-    db.prepare(`UPDATE usuarios SET password_hash = ? WHERE id = ?`).run(hash, fila.usuario_id);
+    db.prepare(`UPDATE usuarios SET password_hash = ?, token_version = token_version + 1 WHERE id = ?`).run(hash, fila.usuario_id);
     db.prepare(`UPDATE password_resets SET usado = 1 WHERE id = ?`).run(fila.id);
   });
   tx();
 
   res.json({ ok: true, mensaje: "Contraseña actualizada. Ya puedes iniciar sesión." });
+});
+
+/**
+ * POST /api/auth/cambiar-password   { actual, nueva }
+ * Para que cada persona cambie su contraseña temporal (personal, jefes y alumnos).
+ */
+// Roles con tutorial obligatorio en su primer inicio de sesión (todos: cada área tiene el suyo)
+const ROLES_CON_TUTORIAL = ["alumno", "camionero", "ventanilla", "desarrollo_social", "recaudacion", "admin_transportistas"];
+
+// Datos frescos de la sesión; los choferes y la ventanilla ven si les falta el tutorial obligatorio
+router.get("/yo", authRequired(), (req, res) => {
+  const u = db.prepare(`SELECT id, usuario, rol, nombre, es_jefe, tutorial_visto_en FROM usuarios WHERE id = ?`).get(req.user.id);
+  res.json({ id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre, esJefe: !!u.es_jefe, tutorialPendiente: ROLES_CON_TUTORIAL.includes(u.rol) && !u.tutorial_visto_en });
+});
+
+// La persona terminó de ver su tutorial (solo se marca una vez; cambiar de teléfono no lo repite)
+router.post("/tutorial-visto", authRequired(ROLES_CON_TUTORIAL), (req, res) => {
+  db.prepare(`UPDATE usuarios SET tutorial_visto_en = COALESCE(tutorial_visto_en, datetime('now')) WHERE id = ?`).run(req.user.id);
+  res.json({ ok: true });
+});
+
+router.post("/cambiar-password", loginLimiter, authRequired(), (req, res) => {
+  const actual = String(req.body?.actual || "");
+  const nueva = String(req.body?.nueva || "");
+  if (!actual || !nueva) return res.status(400).json({ error: "Escribe tu contraseña actual y la nueva." });
+  if (nueva.length < 10) return res.status(400).json({ error: "La contraseña nueva debe tener al menos 10 caracteres." });
+  if (nueva === actual) return res.status(400).json({ error: "La contraseña nueva debe ser distinta a la actual." });
+
+  const fila = db.prepare(`SELECT id, password_hash FROM usuarios WHERE id = ?`).get(req.user.id);
+  if (!fila || !bcrypt.compareSync(actual, fila.password_hash)) {
+    return res.status(401).json({ error: "La contraseña actual no es correcta." });
+  }
+  // Cierra las demás sesiones abiertas con la contraseña anterior y entrega una sesión nueva a quien la cambió
+  db.prepare(`UPDATE usuarios SET password_hash = ?, token_version = token_version + 1 WHERE id = ?`).run(bcrypt.hashSync(nueva, 10), req.user.id);
+  const cuenta = db.prepare(`SELECT * FROM usuarios WHERE id = ?`).get(req.user.id);
+  res.json({ ok: true, mensaje: "Contraseña actualizada. Se cerraron tus otras sesiones.", token: firmarToken(cuenta) });
 });
 
 module.exports = router;

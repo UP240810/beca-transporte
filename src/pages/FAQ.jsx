@@ -15,15 +15,19 @@ const PREGUNTAS = [
     items: [
       {
         q: "¿Cómo solicito la beca de transporte?",
-        a: "Entra a la página principal y pulsa «Inscribirme ahora» en el periodo de inscripción. Llena tus datos, indica de dónde a dónde viajas y envía la solicitud. Recaudación la revisa y te avisa por correo.",
+        a: "Durante el periodo de inscripción entra a la página principal y pulsa «Inscribirme ahora». Llena tus datos, indica de dónde a dónde viajas y adjunta tus documentos en PDF. Desarrollo Social revisa tu solicitud y te avisa por correo.",
       },
       {
         q: "¿Qué hago si me piden una corrección?",
-        a: "Recibirás un correo con el motivo. Corrige lo indicado y vuelve a enviar o acude a Recaudación en la Presidencia Municipal. Tu solicitud original no se elimina.",
+        a: "Te llega un correo con el motivo. Vuelve a llenar el formulario con la misma matrícula y corrige lo indicado; se acepta aunque las inscripciones ya hayan cerrado. Tu solicitud original no se elimina.",
       },
       {
         q: "No sé el nombre exacto de mi ruta",
-        a: "En el formulario escribe libremente de qué punto a qué punto viajas (por ejemplo: «De Malpaso a la preparatoria»). Al aprobar, Recaudación asigna el nombre oficial y el costo de la ruta.",
+        a: "Escribe libremente de qué punto a qué punto viajas (por ejemplo: «De Malpaso a la preparatoria»). Al aprobar, Desarrollo Social asigna la ruta oficial y su precio.",
+      },
+      {
+        q: "Uso dos camiones para llegar a la escuela",
+        a: "Indícalo en tu solicitud. Se te pueden asignar hasta dos rutas (trasbordo). Cada ruta lleva su propio saldo y en cada una pagas el 40% de su boleto.",
       },
     ],
   },
@@ -31,16 +35,24 @@ const PREGUNTAS = [
     cat: "Tarjeta y viajes",
     items: [
       {
+        q: "¿Cuánto pago por viaje?",
+        a: "El 40% del boleto de tu ruta. El Municipio pone el 50% y los transportistas el 10%. Si tienes dos rutas, un «viaje completo» es un viaje en cada camión y cuesta la suma de los dos 40%.",
+      },
+      {
         q: "¿Dónde veo mi saldo de viajes?",
-        a: "Inicia sesión como estudiante. En tu dashboard aparece tu tarjeta digital, el código QR, las rutas asignadas y cuántos viajes te quedan.",
+        a: "Inicia sesión como estudiante. Ahí ves tu pase, tus rutas con los viajes que te quedan en cada una, cuánto dinero equivale y tu historial de recargas y viajes.",
       },
       {
         q: "¿Cómo recargo viajes?",
-        a: "Las recargas son en efectivo, en la ventanilla de la Presidencia Municipal. Presenta tu matrícula, tu nombre o el QR de tu tarjeta. Te cargan los viajes al momento.",
+        a: "En efectivo, en la ventanilla de la Presidencia Municipal. Da tu nombre o matrícula, o muestra tu QR. Puedes pedir un número de viajes o decir cuánto dinero traes; recibes un comprobante y el saldo aparece al momento en tu app.",
+      },
+      {
+        q: "¿Me pueden devolver dinero?",
+        a: "Sí, en la misma ventanilla y con un motivo (por ejemplo, si te cambias de escuela). Se devuelven viajes que no hayas usado.",
       },
       {
         q: "Perdí mi teléfono / alguien tiene mi QR",
-        a: "Avisa de inmediato a Recaudación. Pueden revocar el código QR actual; al abrir tu app obtendrás uno nuevo y el anterior dejará de funcionar en el camión.",
+        a: "Cambia tu contraseña desde otro dispositivo (eso cierra tus sesiones) o avisa a Desarrollo Social. Cada pase sirve una sola vez, así que una captura vieja no sirve para viajar.",
       },
     ],
   },
@@ -48,12 +60,16 @@ const PREGUNTAS = [
     cat: "Uso en el camión",
     items: [
       {
-        q: "¿El QR funciona sin señal?",
-        a: "Tu QR se muestra aunque no tengas datos. El operador descarga al inicio del turno la lista de alumnos de su ruta y puede validar pases aunque se pierda la cobertura en el camino.",
+        q: "¿Qué QR le muestro al chofer?",
+        a: "El de la pantalla «Mi pase» de la app. El QR de la credencial impresa solo te identifica; no sirve para viajar.",
+      },
+      {
+        q: "¿Y si no tengo datos o señal?",
+        a: "Antes de salir descarga el «Pase de 1 solo uso (PNG)» y muéstralo. El chofer también puede escribir tu matrícula a mano. Su app valida aunque no haya señal y lo sincroniza después.",
       },
       {
         q: "Me rechazaron el pase ¿por qué?",
-        a: "Puede ser: sin viajes disponibles, ruta incorrecta (el camión no es de tu ruta asignada), o QR revocado. Recarga en Presidencia o verifica con Recaudación tus rutas.",
+        a: "Puede ser: sin viajes en esa ruta, ruta incorrecta (el camión no es de tu ruta asignada) o ya te validaron en esa misma ruta hace menos de 30 minutos. El trasbordo a tu segunda ruta sí se permite.",
       },
     ],
   },
@@ -62,11 +78,11 @@ const PREGUNTAS = [
     items: [
       {
         q: "¿Cuándo recibo usuario y contraseña?",
-        a: "Cuando Recaudación aprueba tu solicitud. Te llegan por correo. El usuario suele ser tu matrícula en minúsculas.",
+        a: "En cuanto Desarrollo Social aprueba tu solicitud te llegan por correo. El usuario es tu matrícula en minúsculas. Revisa también la carpeta de spam.",
       },
       {
         q: "Olvidé mi contraseña",
-        a: "Por ahora acude a Recaudación en la Presidencia Municipal con una identificación para que te ayuden a restablecer el acceso. Pronto habrá recuperación por correo.",
+        a: "En la pantalla de inicio de sesión pulsa «Recuperar contraseña» y escribe tu usuario (tu matrícula): te llega a tu correo un enlace para crear una nueva. Si no tienes acceso a tu correo, acude a Desarrollo Social.",
       },
     ],
   },

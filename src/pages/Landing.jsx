@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  FileText, ShieldCheck, Smartphone, Wallet, ChevronRight, Lock,
+  FileText, ShieldCheck, Smartphone, Wallet, ChevronRight, Lock, PlayCircle,
   MapPin, Bus,
 } from "lucide-react";
-import { C, INSCRIPCIONES } from "../theme";
+import { C } from "../theme";
+import api from "../api";
+import { abrirVideoInstalar } from "../components/VideoInstalar";
 import { GovHeader, GovFooter, A11yWidget } from "../components/GovShell";
 
 /** Hace aparecer su contenido (fade + subida) cuando entra a la pantalla al hacer scroll. */
@@ -41,18 +43,30 @@ function Reveal({ children, delay = 0, style, className = "" }) {
   );
 }
 
-function estadoInscripcion() {
-  const hoy = new Date();
-  const abre = new Date(INSCRIPCIONES.abre);
-  const cierra = new Date(INSCRIPCIONES.cierra);
-  const fmt = (d) => d.toLocaleDateString("es-MX", { day: "numeric", month: "long" });
-  if (hoy < abre) return { abierto: false, texto: `Abren el ${fmt(abre)}` };
-  if (hoy > cierra) return { abierto: false, texto: `Cerraron el ${fmt(cierra)}` };
-  return { abierto: true, texto: `Cierran el ${fmt(cierra)}` };
+// "2026-09-15" → fecha LOCAL (new Date("2026-09-15") es medianoche UTC = 14 de sept. en Calvillo)
+const fechaLocal = (iso) => { const [a, m, d] = String(iso).split("-").map(Number); return new Date(a, m - 1, d); };
+const fmtFecha = (iso, conAnio = false) => fechaLocal(iso).toLocaleDateString("es-MX", { day: "numeric", month: "long", ...(conAnio ? { year: "numeric" } : {}) });
+
+/** Periodo de inscripción: lo configura Desarrollo Social en la app (sin fechas = abierto). */
+function useInscripcion() {
+  const [p, setP] = useState(null);
+  useEffect(() => {
+    let vivo = true;
+    api.configPublica().then((d) => { if (vivo) setP(d.inscripciones); }).catch(() => { if (vivo) setP({ abierta: true }); });
+    return () => { vivo = false; };
+  }, []);
+  if (!p) return { cargando: true, abierto: true, texto: "", rango: "" };
+  const rango = p.abre && p.cierra ? `${fmtFecha(p.abre)} – ${fmtFecha(p.cierra, true)}`
+    : p.cierra ? `Hasta el ${fmtFecha(p.cierra, true)}`
+    : p.abre ? `Desde el ${fmtFecha(p.abre, true)}`
+    : "Inscripciones abiertas";
+  if (p.estado === "proxima") return { abierto: false, texto: `Abren el ${fmtFecha(p.abre)}`, rango };
+  if (p.estado === "cerrada") return { abierto: false, texto: `Cerraron el ${fmtFecha(p.cierra)}`, rango };
+  return { abierto: true, texto: p.cierra ? `Cierran el ${fmtFecha(p.cierra)}` : "Puedes enviar tu solicitud hoy", rango };
 }
 
 function Hero() {
-  const insc = estadoInscripcion();
+  const insc = useInscripcion();
   return (
     <section style={{
       position: "relative",
@@ -108,6 +122,13 @@ function Hero() {
             }}>
               Ayuda y FAQ
             </Link>
+            <button type="button" onClick={abrirVideoInstalar} className="btn-anim" style={{
+              display: "inline-flex", alignItems: "center", gap: 8, padding: "14px 26px", borderRadius: 8,
+              border: "1px solid rgba(255,255,255,0.5)", background: "transparent", cursor: "pointer",
+              color: "#fff", fontWeight: 600, fontSize: 17, fontFamily: "inherit",
+            }}>
+              <PlayCircle size={18} /> Cómo instalar la app
+            </button>
           </div>
         </div>
 
@@ -121,9 +142,7 @@ function Hero() {
             <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: 0.6, color: "#6b7785" }}>PERIODO DE INSCRIPCIÓN</span>
           </div>
           <div style={{ fontSize: 20, fontWeight: 800, color: C.navy, marginBottom: 4 }}>
-            {new Date(INSCRIPCIONES.abre).toLocaleDateString("es-MX", { day: "numeric", month: "long" })}
-            {" – "}
-            {new Date(INSCRIPCIONES.cierra).toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" })}
+            {insc.rango}
           </div>
           <div style={{ fontSize: 15, color: insc.abierto ? "#2E8B57" : C.garnet, fontWeight: 600, marginBottom: 16 }}>
             {insc.texto}
@@ -286,9 +305,9 @@ function Servicios() {
       color: C.garnet,
     },
     {
-      to: "/acceso",
-      t: "Personal municipal",
-      d: "Accesos de ventanilla, choferes y áreas.",
+      to: "/como-aplicar",
+      t: "Cómo aplicar",
+      d: "Requisitos, documentos y pasos de la beca.",
       color: C.navySoft,
     },
   ];

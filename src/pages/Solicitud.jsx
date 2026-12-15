@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowLeft, User, Phone, Mail, GraduationCap, MapPin,
@@ -188,6 +188,10 @@ export default function Solicitud() {
   const [folio, setFolio] = useState("");
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
+  const [periodo, setPeriodo] = useState(null);
+  useEffect(() => {
+    api.configPublica().then((d) => setPeriodo(d.inscripciones)).catch(() => {});
+  }, []);
 
   function setF(k, v) {
     setForm((prev) => ({ ...prev, [k]: v }));
@@ -464,6 +468,12 @@ export default function Solicitud() {
       <GovHeader compact />
 
       <form onSubmit={paso < 6 ? avanzarPaso : enviar} className="page-body" style={{ maxWidth: 900, margin: "0 auto", padding: "clamp(16px, 3vw, 32px) clamp(14px, 3vw, 24px) 40px" }}>
+        {periodo && !periodo.abierta && (
+          <div role="alert" style={{ background: `${C.garnet}12`, border: `1px solid ${C.garnet}`, color: C.garnet, borderRadius: 10, padding: "12px 14px", marginBottom: 14, fontSize: 14.5, lineHeight: 1.45 }}>
+            <strong>{periodo.estado === "proxima" ? `Las inscripciones abren el ${periodo.abre}.` : `Las inscripciones cerraron el ${periodo.cierra}.`}</strong>{" "}
+            Solo puedes enviar este formulario si Desarrollo Social te pidió corregir tu solicitud.
+          </div>
+        )}
         <p style={{ fontSize: 15.1, color: "#6b7785", marginBottom: 10, lineHeight: 1.45 }}>
           Formato de estudio socioeconómico — Programa Apoyo al Transporte Escolar. Completa sección por sección.
         </p>

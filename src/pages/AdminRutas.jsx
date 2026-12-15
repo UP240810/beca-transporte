@@ -128,8 +128,8 @@ export default function AdminRutas() {
       maxWidth={900}
     >
       <div style={{ marginBottom: 14, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-        <Link to="/admin" style={{ display: "inline-flex", alignItems: "center", gap: 6, color: C.busBlue, fontWeight: 600, fontSize: 13, textDecoration: "none" }}>
-          <ArrowLeft size={15} /> Solicitudes
+        <Link to={staff?.rol === "recaudacion" ? "/recaudacion" : "/admin"} style={{ display: "inline-flex", alignItems: "center", gap: 6, color: C.busBlue, fontWeight: 600, fontSize: 13, textDecoration: "none" }}>
+          <ArrowLeft size={15} /> {staff?.rol === "recaudacion" ? "Reportes" : "Solicitudes"}
         </Link>
         <button type="button" onClick={cargar} style={btnSec}>
           <RefreshCw size={14} /> Actualizar
@@ -220,7 +220,9 @@ function FilaRuta({ r, onEdit, onToggle, inactiva }) {
           {r.nombre}
         </div>
         <div style={{ fontSize: 12, color: "#5b6675", marginTop: 2 }}>
-          Boleto ${r.costo_por_viaje} · Descuento {r.descuento_pct}% · Estudiante paga ${Math.max(1, Math.round(r.costo_por_viaje * 0.4))}
+          {Number(r.costo_por_viaje) > 0
+            ? <>Boleto ${r.costo_por_viaje} · Estudiante paga ${Math.max(1, Math.round(r.costo_por_viaje * 0.4))} (40%)</>
+            : <>Sin precio todavía · se captura al aprobar la primera solicitud de esta ruta</>}
         </div>
       </div>
       <button type="button" onClick={onEdit} style={btnIcon} title="Editar"><Pencil size={15} /></button>

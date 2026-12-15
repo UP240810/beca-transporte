@@ -40,7 +40,8 @@ module.exports = {
 // Aviso en arranque si faltan secretos en producción
 if (isProd) {
   if (!process.env.JWT_SECRET) {
-    console.error("[SEGURIDAD] JWT_SECRET no está configurado. El servidor no debería arrancar en producción sin él.");
+    console.error("[SEGURIDAD] JWT_SECRET no está configurado. Defínelo en las variables del servidor.");
+    throw new Error("JWT_SECRET es obligatorio en producción.");
   }
   if (!process.env.QR_SECRET) {
     console.warn("[SEGURIDAD] QR_SECRET no está configurado; se derivará de JWT_SECRET. Mejor definir uno distinto.");

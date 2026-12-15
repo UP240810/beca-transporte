@@ -1,8 +1,10 @@
 const express = require("express");
 const db = require("../db");
+const { TZ, hoyLocal, mesLocal } = require("../tiempo");
 const { authRequired } = require("../middleware/auth");
 const { verificarPaseQR } = require("../qr");
 const { asegurarRecorrido } = require("./recorridos");
+const { rutasConSaldo, sincronizarTotal, ajustarTramo } = require("../saldos");
 
 const router = express.Router();
 
@@ -12,17 +14,11 @@ const MENSAJES = {
   "sin-saldo": "Saldo insuficiente. El estudiante debe recargar en la Presidencia Municipal.",
   revocado: "Pase revocado o alumno dado de baja. No se permite el viaje.",
   "pase-usado": "Este pase ya fue utilizado. El estudiante debe abrir su app y mostrar el pase nuevo.",
-  cooldown: "Este estudiante ya fue validado hace menos de 30 minutos. Espera media hora entre viajes.",
+  cooldown: "Este estudiante ya se validó en esta ruta hace menos de 30 minutos. Espera media hora entre viajes de la misma ruta.",
 };
 
 function rutasDelAlumno(alumnoId) {
-  return db.prepare(`
-    SELECT r.id, r.nombre, r.codigo, r.costo_por_viaje
-    FROM alumno_rutas ar
-    JOIN rutas r ON r.id = ar.ruta_id
-    WHERE ar.alumno_id = ?
-    ORDER BY ar.orden
-  `).all(alumnoId);
+  return rutasConSaldo(alumnoId);
 }
 
 // POST /api/validaciones  { qrToken } o { matricula }, { rutaId }
@@ -30,6 +26,16 @@ router.post("/", authRequired(["camionero"]), (req, res) => {
   const { qrToken, matricula: matriculaDirecta, rutaId, escaneadoEn, recorridoClave } = req.body;
   if ((!qrToken && !matriculaDirecta) || !rutaId) {
     return res.status(400).json({ error: "Faltan datos del escaneo." });
+  }
+
+  // Hora real del escaneo (si el chofer estaba sin señal, el envío llega después).
+  // Se ignora si no es una fecha válida o si está en el futuro (reloj mal puesto).
+  let tsEscaneo = null;
+  if (escaneadoEn) {
+    const ms = Date.parse(escaneadoEn);
+    if (!Number.isNaN(ms) && ms <= Date.now() + 10 * 60 * 1000) {
+      tsEscaneo = new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+    }
   }
 
   let matricula = matriculaDirecta;
@@ -55,18 +61,22 @@ router.post("/", authRequired(["camionero"]), (req, res) => {
     }
   }
 
-  const alumno = db.prepare(`SELECT * FROM alumnos WHERE matricula = ?`).get(matricula);
-  if (!alumno) return res.status(404).json({ error: "Pase no reconocido." });
+  const alumno = db.prepare(`SELECT * FROM alumnos WHERE matricula = ?`).get(String(matricula || "").trim().toLowerCase());
+  if (!alumno) return res.status(404).json({ error: viaManual ? "No hay ningún estudiante con esa matrícula." : "Pase no reconocido." });
 
   const rutasAlumno = rutasDelAlumno(alumno.id);
   const rutaTurno = db.prepare(`SELECT id, nombre, codigo, costo_por_viaje FROM rutas WHERE id = ?`).get(rutaId);
+  if (!rutaTurno) return res.status(404).json({ error: "La ruta del turno no existe." });
 
+  // Saldo del tramo que maneja este chofer (con dos rutas, cada tramo tiene su saldo)
+  const tramo = rutasAlumno.find((r) => r.id === Number(rutaId)) || null;
   const alumnoPayload = () => ({
     nombre: `${alumno.nombre} ${alumno.apellidos}`,
     matricula: alumno.matricula,
     ruta: rutasAlumno[0]?.nombre || null,
     rutas: rutasAlumno.map((r) => r.nombre),
-    viajesRestantes: alumno.viajes_restantes,
+    viajesRestantes: tramo ? tramo.viajes : alumno.viajes_restantes,
+    viajesTotales: alumno.viajes_restantes,
   });
 
   if (alumno.activo === 0) {
@@ -109,14 +119,10 @@ router.post("/", authRequired(["camionero"]), (req, res) => {
     }
   }
 
-  const tieneRuta = db.prepare(
-    `SELECT 1 FROM alumno_rutas WHERE alumno_id = ? AND ruta_id = ?`
-  ).get(alumno.id, rutaId);
-
   let resultado;
-  if (!tieneRuta) {
+  if (!tramo) {
     resultado = "ruta-incorrecta";
-  } else if (alumno.viajes_restantes <= 0) {
+  } else if (tramo.viajes <= 0) {
     resultado = "sin-saldo";
   } else {
     resultado = "valido";
@@ -129,14 +135,15 @@ router.post("/", authRequired(["camionero"]), (req, res) => {
     resultado = resultadoLocal;
   }
 
-  // Cooldown: mínimo 30 minutos entre validaciones exitosas del mismo alumno
+  // Cooldown: mínimo 30 minutos entre validaciones exitosas del mismo alumno EN LA MISMA RUTA.
+  // Con trasbordo (A→B y luego B→C) el segundo camión sí debe aceptarlo de inmediato.
   if (resultado === "valido") {
     const reciente = db.prepare(`
       SELECT 1 AS ok FROM viajes_consumidos
-      WHERE alumno_id = ? AND resultado = 'valido'
-        AND datetime(creado_en) > datetime('now', '-30 minutes')
+      WHERE alumno_id = ? AND ruta_id = ? AND resultado = 'valido'
+        AND ABS(strftime('%s', creado_en) - strftime('%s', COALESCE(?, datetime('now')))) < 1800
       LIMIT 1
-    `).get(alumno.id);
+    `).get(alumno.id, Number(rutaId), tsEscaneo);
     if (reciente) resultado = "cooldown";
   }
 
@@ -149,16 +156,28 @@ router.post("/", authRequired(["camionero"]), (req, res) => {
       ? asegurarRecorrido({ clave: recorridoClave, operadorId: req.user.id, rutaId, iniciadoEn: escaneadoEn })
       : null;
     db.prepare(`
-      INSERT INTO viajes_consumidos (alumno_id, ruta_id, operador_usuario_id, resultado, recorrido_id) VALUES (?, ?, ?, ?, ?)
-    `).run(alumno.id, rutaId, req.user.id, resultado, recorrido ? recorrido.id : null);
+      INSERT INTO viajes_consumidos (alumno_id, ruta_id, operador_usuario_id, resultado, recorrido_id, creado_en,
+                                     costo_boleto, via_manual, fuera_de_linea)
+      VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, ?, ?)
+    `).run(alumno.id, Number(rutaId), req.user.id, resultado, recorrido ? recorrido.id : null, tsEscaneo,
+      Number(rutaTurno.costo_por_viaje) || null, viaManual ? 1 : 0, escaneadoEn ? 1 : 0);
 
     if (resultado === "valido") {
-      db.prepare(`UPDATE alumnos SET viajes_restantes = viajes_restantes - 1 WHERE id = ?`).run(alumno.id);
+      ajustarTramo(alumno.id, Number(rutaId), -1);
+      sincronizarTotal(alumno.id);
     }
   });
   try {
-    registrar();
+    // "cooldown" no es un viaje: el esquema de la BD solo admite valido / ruta-incorrecta / sin-saldo,
+    // así que no se registra (antes el INSERT fallaba y se respondía "pase usado" por error).
+    // Tampoco se consume el pase: sigue sirviendo cuando se cumplan los 30 minutos.
+    if (resultado !== "cooldown") registrar();
   } catch (e) {
+    if (e.codigo === "SIN_SALDO_TRAMO") {
+      // Dos escaneos simultáneos con el último viaje: el segundo se queda sin saldo
+      return res.json({ resultado: "sin-saldo", mensaje: MENSAJES["sin-saldo"], viaManual, alumno: alumnoPayload(),
+        rutaTurno: { id: rutaTurno.id, nombre: rutaTurno.nombre, codigo: rutaTurno.codigo } });
+    }
     if (String(e.code || "").startsWith("SQLITE_CONSTRAINT")) {
       return res.json({
         resultado: "pase-usado",
@@ -171,8 +190,9 @@ router.post("/", authRequired(["camionero"]), (req, res) => {
     throw e;
   }
 
-  const viajesRestantes =
-    resultado === "valido" ? alumno.viajes_restantes - 1 : alumno.viajes_restantes;
+  const viajesRestantes = tramo
+    ? (resultado === "valido" ? tramo.viajes - 1 : tramo.viajes)
+    : alumno.viajes_restantes;
 
   res.json({
     resultado,
@@ -181,6 +201,7 @@ router.post("/", authRequired(["camionero"]), (req, res) => {
     alumno: {
       ...alumnoPayload(),
       viajesRestantes,
+      viajesTotales: resultado === "valido" ? alumno.viajes_restantes - 1 : alumno.viajes_restantes,
     },
     rutaTurno: rutaTurno
       ? { id: rutaTurno.id, nombre: rutaTurno.nombre, codigo: rutaTurno.codigo }
@@ -193,7 +214,7 @@ router.post("/", authRequired(["camionero"]), (req, res) => {
 router.get("/hoy", authRequired(["camionero"]), (req, res) => {
   const { n } = db.prepare(`
     SELECT COUNT(*) as n FROM viajes_consumidos
-    WHERE operador_usuario_id = ? AND date(creado_en) = date('now') AND resultado = 'valido'
+    WHERE operador_usuario_id = ? AND date(creado_en, ${TZ}) = date('now', ${TZ}) AND resultado = 'valido'
   `).get(req.user.id);
   res.json({ validadosHoy: n });
 });
@@ -201,7 +222,7 @@ router.get("/hoy", authRequired(["camionero"]), (req, res) => {
 // GET /api/validaciones/resumen?fecha=YYYY-MM-DD
 // Resumen del día (o de una fecha) para el camionero: totales + detalle
 router.get("/resumen", authRequired(["camionero"]), (req, res) => {
-  const fecha = req.query.fecha || new Date().toISOString().slice(0, 10);
+  const fecha = String(req.query.fecha || hoyLocal());
   // Solo aceptar formato simple de fecha
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
     return res.status(400).json({ error: "Fecha inválida. Usa YYYY-MM-DD." });
@@ -216,12 +237,12 @@ router.get("/resumen", authRequired(["camionero"]), (req, res) => {
       a.apellidos,
       r.nombre AS ruta_nombre,
       r.codigo AS ruta_codigo,
-      r.costo_por_viaje
+      COALESCE(vc.costo_boleto, r.costo_por_viaje) AS costo_por_viaje
     FROM viajes_consumidos vc
     JOIN alumnos a ON a.id = vc.alumno_id
     JOIN rutas r ON r.id = vc.ruta_id
     WHERE vc.operador_usuario_id = ?
-      AND date(vc.creado_en) = date(?)
+      AND date(vc.creado_en, ${TZ}) = date(?)
     ORDER BY vc.creado_en DESC
   `).all(req.user.id, fecha);
 

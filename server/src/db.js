@@ -173,6 +173,8 @@ db.exec(`
 
 agregarColumnaSiFalta("recargas", "folio", "TEXT");
 agregarColumnaSiFalta("usuarios", "es_jefe", "INTEGER NOT NULL DEFAULT 0");
+// Cuándo vio el chofer su tutorial obligatorio de primer inicio de sesión
+agregarColumnaSiFalta("usuarios", "tutorial_visto_en", "TEXT");
 agregarColumnaSiFalta("usuarios", "correo", "TEXT");
 
 // Pases QR de un solo uso: un jti aquí registrado ya no puede volver a validarse.
@@ -199,7 +201,57 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_recorridos_operador ON recorridos(operador_usuario_id, iniciado_en);
 `);
+// Qué precio aprobó Desarrollo Social para cada ruta de cada solicitud (y cuál era la tarifa sugerida).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS solicitud_precios_aprobados (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    solicitud_id INTEGER NOT NULL REFERENCES solicitudes(id) ON DELETE CASCADE,
+    ruta_id INTEGER NOT NULL REFERENCES rutas(id),
+    orden INTEGER NOT NULL DEFAULT 1,
+    costo_aprobado INTEGER NOT NULL,
+    costo_anterior INTEGER,
+    tarifa_sugerida INTEGER,
+    aprobado_por INTEGER REFERENCES usuarios(id),
+    creado_en TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_precios_aprobados_sol ON solicitud_precios_aprobados(solicitud_id);
+`);
 agregarColumnaSiFalta("viajes_consumidos", "recorrido_id", "INTEGER REFERENCES recorridos(id)");
 db.exec(`CREATE INDEX IF NOT EXISTS idx_viajes_recorrido ON viajes_consumidos(recorrido_id)`);
+
+// ---------------------------------------------------------------------------
+// Diciembre 2026 · saldo por ruta, auditoría de viajes y sesiones
+// ---------------------------------------------------------------------------
+db.exec(`CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor TEXT)`);
+
+// Saldo POR RUTA: un estudiante con trasbordo (A→B y B→C) paga cada tramo a su precio y cada
+// chofer descuenta del tramo que maneja. alumnos.viajes_restantes queda como la SUMA de los tramos.
+agregarColumnaSiFalta("alumno_rutas", "viajes_restantes", "INTEGER NOT NULL DEFAULT 0");
+(function migrarSaldoPorRuta() {
+  const hecho = db.prepare(`SELECT valor FROM meta WHERE clave = 'saldo_por_ruta_v1'`).get();
+  if (hecho) return;
+  db.transaction(() => {
+    // El saldo anterior se cobró al precio de la primera ruta: se queda en la primera ruta.
+    const alumnos = db.prepare(`SELECT id, viajes_restantes FROM alumnos`).all();
+    const primera = db.prepare(`SELECT id FROM alumno_rutas WHERE alumno_id = ? ORDER BY orden, id LIMIT 1`);
+    const poner = db.prepare(`UPDATE alumno_rutas SET viajes_restantes = ? WHERE id = ?`);
+    for (const a of alumnos) {
+      const r = primera.get(a.id);
+      if (r) poner.run(Math.max(0, Number(a.viajes_restantes) || 0), r.id);
+    }
+    db.prepare(`INSERT INTO meta (clave, valor) VALUES ('saldo_por_ruta_v1', datetime('now'))`).run();
+  })();
+})();
+
+// Cada viaje guarda el precio del boleto con el que se cobró (si después cambia el precio de la
+// ruta, los reportes viejos no cambian), si se capturó a mano y si se validó sin señal.
+agregarColumnaSiFalta("viajes_consumidos", "costo_boleto", "INTEGER");
+agregarColumnaSiFalta("viajes_consumidos", "via_manual", "INTEGER NOT NULL DEFAULT 0");
+agregarColumnaSiFalta("viajes_consumidos", "fuera_de_linea", "INTEGER NOT NULL DEFAULT 0");
+// Detalle por ruta de recargas y devoluciones (JSON) para estudiantes con dos rutas
+agregarColumnaSiFalta("recargas", "detalle", "TEXT");
+agregarColumnaSiFalta("devoluciones", "detalle", "TEXT");
+// Versión de sesión: al cambiar o restablecer la contraseña se cierran las sesiones abiertas
+agregarColumnaSiFalta("usuarios", "token_version", "INTEGER NOT NULL DEFAULT 0");
 
 module.exports = db;

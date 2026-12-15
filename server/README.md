@@ -36,7 +36,7 @@ tener una cuenta de Resend. Para enviarlos de verdad:
 
 1. Crea una cuenta gratis en [resend.com](https://resend.com) (su plan gratuito
    alcanza perfectamente para el piloto).
-2. Copia tu API key y ponla en `.env`: `RESEND_API_KEY=re_...`
+2. Copia tu API key y ponla en `.env`: `RESEND_API_KEY=re_...` (con `onboarding@resend.dev` solo llega a tu propia cuenta; para los estudiantes verifica un dominio, o usa SMTP/Gmail: ver `.env.example`)
 3. Mientras no tengas un dominio propio verificado en Resend, usa el remitente
    de pruebas que ya viene por defecto (`onboarding@resend.dev`) — solo puede
    enviar a tu propio correo registrado en Resend. Para mandar a cualquier

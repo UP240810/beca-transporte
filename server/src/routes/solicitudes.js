@@ -3,10 +3,12 @@ const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { authRequired } = require("../middleware/auth");
 const { enviarCorreo } = require("../email");
+const { mensajeDuplicado } = require("../conflictos");
 const { plantillaAprobacion, plantillaCorreccion, plantillaSolicitudRecibida } = require("../emailTemplates");
 const { generarPassword } = require("../passwords");
 const { solicitudLimiter } = require("../middleware/rateLimit");
 const { validarSolicitudBody } = require("../validarSolicitud");
+const { periodoInscripcion } = require("./config");
 
 const router = express.Router();
 
@@ -38,10 +40,14 @@ function eventosDe(solicitudId) {
 
 function generarFolio(matricula) {
   const sufijo = (matricula || "0000").replace(/\D/g, "").slice(-4).padStart(4, "0");
-  let folio = `SOL-${sufijo}-2026`;
-  const existe = db.prepare(`SELECT 1 FROM solicitudes WHERE folio = ?`).get(folio);
-  if (existe) {
-    folio = `SOL-${sufijo}${Math.floor(Math.random() * 9)}-2026`;
+  const anio = new Date().getFullYear();
+  const existe = db.prepare(`SELECT 1 FROM solicitudes WHERE folio = ?`);
+  let folio = `SOL-${sufijo}-${anio}`;
+  // Dos alumnos pueden compartir los últimos 4 dígitos: se agrega un sufijo hasta que quede único.
+  for (let i = 0; existe.get(folio); i++) {
+    const extra = i < 10 ? String(i) : String(i).padStart(3, "0");
+    folio = `SOL-${sufijo}-${extra}-${anio}`;
+    if (i > 5000) throw new Error("No se pudo generar un folio único.");
   }
   return folio;
 }
@@ -54,54 +60,87 @@ function trayectosDe(solicitudId) {
 }
 
 /**
- * Resuelve las rutas que Desarrollo Social asigna al aprobar.
+ * Valida las rutas que Desarrollo Social asigna al aprobar (NO escribe nada en la BD).
  * Cada ítem puede ser:
- *   { rutaId: number }  — ruta existente del catálogo
- *   { nombre, costo_por_viaje?, descuento_pct? }  — crea una ruta nueva
- * Devuelve array de { id, orden }.
+ *   { rutaId, costo_por_viaje }             — ruta existente del catálogo
+ *   { nombre, costo_por_viaje, descuento_pct?, codigo? } — ruta nueva (o existente, por nombre/código)
+ * Reglas:
+ *  - Entre 1 y maxRutas: si el estudiante pidió 1 trayecto solo se le asigna 1; si pidió 2
+ *    (A→B y B→C) se pueden asignar hasta 2.
+ *  - costo_por_viaje es OBLIGATORIO en cada ruta: es el "visto bueno" de Desarrollo Social al
+ *    precio (la tarifa de las cajas es solo una sugerencia). Ya no se reutiliza en silencio
+ *    el precio que tuviera la ruta ni se pone $15 por omisión.
  */
-function resolverRutasAsignadas(rutasAsignadas) {
-  // 1 ruta normal; máximo 2 si hay trasbordo
-  if (!Array.isArray(rutasAsignadas) || rutasAsignadas.length === 0 || rutasAsignadas.length > 2) {
-    throw new Error("Asigna 1 o 2 rutas oficiales (máximo 2 si hay trasbordo).");
+function planificarRutas(rutasAsignadas, maxRutas) {
+  if (!Array.isArray(rutasAsignadas) || rutasAsignadas.length === 0) {
+    throw new Error("Asigna al menos una ruta.");
+  }
+  if (rutasAsignadas.length > maxRutas) {
+    throw new Error(
+      maxRutas === 1
+        ? "El estudiante pidió una sola ruta: solo puedes asignarle una."
+        : `El estudiante pidió ${maxRutas} rutas: no puedes asignar más.`
+    );
   }
 
-  const ids = [];
-  const insertRuta = db.prepare(
-    `INSERT INTO rutas (nombre, codigo, descuento_pct, costo_por_viaje) VALUES (?, ?, ?, ?)`
-  );
+  const plan = [];
+  const usadas = new Set();
+  rutasAsignadas.forEach((raw, i) => {
+    const item = raw || {};
+    const n = i + 1;
+    const costo = Number(item.costo_por_viaje);
+    if (!Number.isFinite(costo) || costo <= 0) {
+      throw new Error(`Confirma el precio por viaje de la ruta ${n} (mayor a 0): Desarrollo Social debe dar el visto bueno al precio.`);
+    }
+    const descuento = item.descuento_pct != null && Number(item.descuento_pct) >= 0 ? Math.round(Number(item.descuento_pct)) : null;
+    const sugerida = Number.isFinite(Number(item.tarifa_sugerida)) && Number(item.tarifa_sugerida) > 0 ? Math.round(Number(item.tarifa_sugerida)) : null;
 
-  for (let i = 0; i < rutasAsignadas.length; i++) {
-    const item = rutasAsignadas[i];
+    let ruta = null;
     if (item.rutaId) {
-      const ruta = db.prepare(`SELECT id, costo_por_viaje FROM rutas WHERE id = ? AND activa = 1`).get(Number(item.rutaId));
+      ruta = db.prepare(`SELECT id, nombre, costo_por_viaje FROM rutas WHERE id = ? AND activa = 1`).get(Number(item.rutaId));
       if (!ruta) throw new Error(`La ruta #${item.rutaId} no existe o no está activa.`);
-      // Precio se fija al aprobar (puede diferir del catálogo previo)
-      const costo = Number(item.costo_por_viaje);
-      if (Number.isFinite(costo) && costo > 0 && costo !== Number(ruta.costo_por_viaje)) {
-        db.prepare(`UPDATE rutas SET costo_por_viaje = ? WHERE id = ?`).run(Math.round(costo), ruta.id);
-      }
-      if (item.descuento_pct != null && Number(item.descuento_pct) >= 0) {
-        db.prepare(`UPDATE rutas SET descuento_pct = ? WHERE id = ?`).run(Math.round(Number(item.descuento_pct)), ruta.id);
-      }
-      ids.push({ id: ruta.id, orden: i + 1, costo: Number.isFinite(costo) && costo > 0 ? Math.round(costo) : ruta.costo_por_viaje });
     } else if (item.nombre && String(item.nombre).trim()) {
       const nombre = String(item.nombre).trim();
       const codigo = item.codigo ? String(item.codigo).trim().toUpperCase().slice(0, 20) : null;
-      // Reutiliza por nombre o por código
-      const existente = db.prepare(`SELECT id FROM rutas WHERE nombre = ?`).get(nombre)
-        || (codigo ? db.prepare(`SELECT id FROM rutas WHERE codigo = ?`).get(codigo) : null);
-      if (existente) {
-        ids.push({ id: existente.id, orden: i + 1 });
-      } else {
-        const costo = Number(item.costo_por_viaje) > 0 ? Number(item.costo_por_viaje) : 15;
-        const descuento = Number(item.descuento_pct) >= 0 ? Number(item.descuento_pct) : 50;
-        const nuevaId = insertRuta.run(nombre, codigo, descuento, costo).lastInsertRowid;
-        ids.push({ id: nuevaId, orden: i + 1 });
+      ruta = db.prepare(`SELECT id, nombre, costo_por_viaje FROM rutas WHERE nombre = ?`).get(nombre)
+        || (codigo ? db.prepare(`SELECT id, nombre, costo_por_viaje FROM rutas WHERE codigo = ?`).get(codigo) : null);
+      if (!ruta) {
+        plan.push({ nueva: true, nombre, codigo, costo: Math.round(costo), descuento: descuento ?? 50, sugerida, orden: n });
+        return;
       }
     } else {
-      throw new Error(`Ruta ${i + 1}: elige una del catálogo o escribe un nombre para darla de alta.`);
+      throw new Error(`Ruta ${n}: elige una del catálogo, una tarifa o escribe un nombre para darla de alta.`);
     }
+
+    if (usadas.has(ruta.id)) throw new Error("No repitas la misma ruta dos veces.");
+    usadas.add(ruta.id);
+    plan.push({ nueva: false, ruta, costo: Math.round(costo), descuento, sugerida, orden: n });
+  });
+  return plan;
+}
+
+/** Aplica el plan (crea/actualiza rutas y guarda quién aprobó qué precio). Va DENTRO de la transacción. */
+function aplicarPlanRutas(plan, solicitudId, usuarioId) {
+  const ids = [];
+  for (const p of plan) {
+    let rutaId;
+    let costoAnterior = null;
+    if (p.nueva) {
+      rutaId = db.prepare(`INSERT INTO rutas (nombre, codigo, descuento_pct, costo_por_viaje) VALUES (?, ?, ?, ?)`)
+        .run(p.nombre, p.codigo, p.descuento, p.costo).lastInsertRowid;
+    } else {
+      rutaId = p.ruta.id;
+      costoAnterior = Number(p.ruta.costo_por_viaje) || null;
+      if (p.costo !== Number(p.ruta.costo_por_viaje)) {
+        db.prepare(`UPDATE rutas SET costo_por_viaje = ? WHERE id = ?`).run(p.costo, rutaId);
+      }
+      if (p.descuento != null) db.prepare(`UPDATE rutas SET descuento_pct = ? WHERE id = ?`).run(p.descuento, rutaId);
+    }
+    db.prepare(`
+      INSERT INTO solicitud_precios_aprobados (solicitud_id, ruta_id, orden, costo_aprobado, costo_anterior, tarifa_sugerida, aprobado_por)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(solicitudId, rutaId, p.orden, p.costo, costoAnterior, p.sugerida, usuarioId);
+    ids.push({ id: rutaId, orden: p.orden, costo: p.costo });
   }
   return ids;
 }
@@ -128,6 +167,19 @@ router.post("/", solicitudLimiter, async (req, res) => {
     trayectos, fotoBase64, direccion, coloniaLocalidad, celular,
     estudioSocioeconomico, documentos,
   } = resultado.limpio;
+
+  // Fuera del periodo de inscripción solo se aceptan reenvíos de quien tiene una corrección pendiente
+  const periodo = periodoInscripcion();
+  if (!periodo.abierta) {
+    const tieneCorreccion = db.prepare(`SELECT 1 FROM solicitudes WHERE matricula = ? AND estado = 'corregir'`).get(matricula);
+    if (!tieneCorreccion) {
+      return res.status(403).json({
+        error: periodo.estado === "proxima"
+          ? `Las inscripciones abren el ${periodo.abre}. Vuelve a intentarlo en esa fecha.`
+          : `Las inscripciones cerraron el ${periodo.cierra}. Acércate a Desarrollo Social si tienes dudas.`,
+      });
+    }
+  }
 
   const folio = generarFolio(matricula);
   const estudioJson = JSON.stringify(estudioSocioeconomico);
@@ -235,25 +287,11 @@ router.post("/:folio/aprobar", authRequired(["desarrollo_social"]), async (req, 
   const yaExiste = db.prepare(`SELECT 1 FROM usuarios WHERE usuario = ?`).get(usuarioLogin);
   if (yaExiste) return res.status(409).json({ error: "Ya existe una cuenta con esta matrícula." });
 
-  let rutasResueltas;
+  // Máximo de rutas = trayectos que pidió el estudiante (1 o 2: A→B y B→C).
+  const maxRutas = Math.min(2, Math.max(1, trayectosDe(solicitud.id).length));
+  let plan;
   try {
-    const rawRutas = req.body.rutasAsignadas;
-    if (Array.isArray(rawRutas)) {
-      for (let i = 0; i < rawRutas.length; i++) {
-        const item = rawRutas[i] || {};
-        const cBody = Number(item.costo_por_viaje);
-        if (item.rutaId) {
-          if (Number.isFinite(cBody) && cBody > 0) continue;
-          const ruta = db.prepare(`SELECT costo_por_viaje FROM rutas WHERE id = ?`).get(Number(item.rutaId));
-          if (ruta && Number(ruta.costo_por_viaje) > 0) continue;
-          return res.status(400).json({ error: `Indica el precio por viaje de la ruta ${i + 1} (mayor a 0).` });
-        }
-        if (!Number.isFinite(cBody) || cBody <= 0) {
-          return res.status(400).json({ error: `Indica el precio por viaje de la ruta ${i + 1} (mayor a 0).` });
-        }
-      }
-    }
-    rutasResueltas = resolverRutasAsignadas(rawRutas);
+    plan = planificarRutas(req.body.rutasAsignadas, maxRutas);
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
@@ -274,6 +312,7 @@ router.post("/:folio/aprobar", authRequired(["desarrollo_social"]), async (req, 
       solicitud.escuela, solicitud.carrera, solicitud.grado, solicitud.matricula, solicitud.foto_base64 || null
     ).lastInsertRowid;
 
+    const rutasResueltas = aplicarPlanRutas(plan, solicitud.id, req.user.id);
     const insertAR = db.prepare(`INSERT INTO alumno_rutas (alumno_id, ruta_id, orden) VALUES (?, ?, ?)`);
     const insertSR = db.prepare(`INSERT INTO solicitud_rutas (solicitud_id, ruta_id, orden) VALUES (?, ?, ?)`);
     for (const r of rutasResueltas) {
@@ -288,13 +327,20 @@ router.post("/:folio/aprobar", authRequired(["desarrollo_social"]), async (req, 
     return alumnoId;
   });
 
-  aprobar();
+  try {
+    aprobar();
+  } catch (err) {
+    const dup = mensajeDuplicado(err, { correo: solicitud.correo, matricula: solicitud.matricula });
+    if (dup) return res.status(409).json({ error: dup });
+    throw err;
+  }
   registrarEvento(solicitud.id, req, "aprobada", `Cuenta creada · usuario ${usuarioLogin}`);
 
   let correoEnviado = true;
   try {
     const { subject, html } = plantillaAprobacion({ nombre: solicitud.nombre, usuario: usuarioLogin, password: passwordPlano });
-    await enviarCorreo({ to: solicitud.correo, subject, html });
+    const r = await enviarCorreo({ to: solicitud.correo, subject, html });
+    if (r.simulado) correoEnviado = false; // no hay proveedor de correo configurado: no se mandó nada
   } catch (err) {
     console.error("No se pudo enviar el correo de aprobación:", err.message);
     correoEnviado = false;
@@ -319,7 +365,8 @@ router.post("/:folio/corregir", authRequired(["desarrollo_social"]), async (req,
   let correoEnviado = true;
   try {
     const { subject, html } = plantillaCorreccion({ nombre: solicitud.nombre, motivo: motivo.trim(), folio: solicitud.folio });
-    await enviarCorreo({ to: solicitud.correo, subject, html });
+    const r = await enviarCorreo({ to: solicitud.correo, subject, html });
+    if (r.simulado) correoEnviado = false;
   } catch (err) {
     console.error("No se pudo enviar el correo de corrección:", err.message);
     correoEnviado = false;

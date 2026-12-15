@@ -1,6 +1,7 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const db = require("../db");
+const { hoyLocal, aLocal } = require("../tiempo");
 const { authRequired } = require("../middleware/auth");
 const { enviarCorreo } = require("../email");
 const { plantillaAprobacion } = require("../emailTemplates");
@@ -15,14 +16,13 @@ function rutasDe(alumnoId) {
   `).all(alumnoId).map((r) => r.nombre);
 }
 
-function celda(v) {
-  const s = String(v ?? "");
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
+const { csvCelda: celda } = require("../csv");
+const { mensajeDuplicado } = require("../conflictos");
 
 function buscarPorMatricula(matricula) {
-  return db.prepare(`SELECT * FROM alumnos WHERE matricula = ?`).get(matricula);
+  return db.prepare(`SELECT * FROM alumnos WHERE matricula = ?`).get(String(matricula || "").trim().toLowerCase());
 }
+const { rutasConSaldo } = require("../saldos");
 
 // GET /api/alumnos — Recaudación
 router.get("/", authRequired(["desarrollo_social", "recaudacion"]), (req, res) => {
@@ -34,6 +34,7 @@ router.get("/", authRequired(["desarrollo_social", "recaudacion"]), (req, res) =
     correo: a.correo,
     escuela: a.escuela,
     rutas: rutasDe(a.id),
+    saldoPorRuta: rutasConSaldo(a.id).map((r) => ({ ruta: r.nombre, viajes: r.viajes })),
     viajesRestantes: a.viajes_restantes,
     activo: a.activo !== 0,
     qrVersion: a.qr_version != null ? a.qr_version : 1,
@@ -51,25 +52,42 @@ router.get("/exportar", authRequired(["desarrollo_social", "recaudacion"]), (req
     lineas.push([
       celda(a.matricula), celda(a.nombre), celda(a.apellidos), celda(a.telefono), celda(a.correo),
       celda(a.escuela), celda(a.carrera), celda(a.grado), celda(rutasDe(a.id).join(" / ")),
-      celda(a.viajes_restantes), celda(a.activo !== 0 ? "Sí" : "No"), celda(a.creado_en),
+      celda(a.viajes_restantes), celda(a.activo !== 0 ? "Sí" : "No"), celda(aLocal(a.creado_en)),
     ].join(","));
   }
 
   const csv = "\uFEFF" + lineas.join("\n");
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="alumnos_${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.setHeader("Content-Disposition", `attachment; filename="alumnos_${hoyLocal()}.csv"`);
   res.send(csv);
 });
 
 // POST /api/alumnos — alta manual
-router.post("/", authRequired(["desarrollo_social", "recaudacion"]), async (req, res) => {
-  const { nombre, apellidos, telefono, correo, escuela, carrera, grado, matricula, rutaIds } = req.body;
+router.post("/", authRequired(["desarrollo_social"]), async (req, res) => {
+  const { nombre, apellidos, telefono, correo, escuela, carrera, grado, matricula: matriculaRaw, rutaIds } = req.body;
+  // Misma normalización que el formulario público (minúsculas, sin espacios): si no, la matrícula
+  // guardada en mayúsculas no se encontraba al capturarla en minúsculas en ventanilla o en el camión.
+  const matricula = String(matriculaRaw || "").trim().toLowerCase().replace(/\s/g, "");
 
   if (!nombre || !apellidos || !telefono || !correo || !escuela || !carrera || !grado || !matricula) {
     return res.status(400).json({ error: "Faltan datos obligatorios." });
   }
-  if (!Array.isArray(rutaIds) || rutaIds.length === 0 || rutaIds.length > 3) {
-    return res.status(400).json({ error: "Selecciona entre 1 y 3 rutas." });
+  if (!Array.isArray(rutaIds) || rutaIds.length === 0 || rutaIds.length > 2) {
+    return res.status(400).json({ error: "Selecciona una o dos rutas (dos solo si hace trasbordo)." });
+  }
+  const idsRutas = rutaIds.map(Number);
+  if (new Set(idsRutas).size !== idsRutas.length) {
+    return res.status(400).json({ error: "No repitas la misma ruta." });
+  }
+  for (const id of idsRutas) {
+    const r = db.prepare(`SELECT nombre, costo_por_viaje FROM rutas WHERE id = ? AND activa = 1`).get(id);
+    if (!r) return res.status(400).json({ error: `La ruta #${id} no existe o no está activa.` });
+    if (!(Number(r.costo_por_viaje) > 0)) {
+      return res.status(400).json({ error: `La ruta "${r.nombre}" no tiene precio de boleto. Captúralo primero en Rutas.` });
+    }
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(correo).trim())) {
+    return res.status(400).json({ error: "El correo no es válido." });
   }
 
   const usuarioLogin = matricula.toLowerCase();
@@ -87,19 +105,27 @@ router.post("/", authRequired(["desarrollo_social", "recaudacion"]), async (req,
     const alumnoId = db.prepare(`
       INSERT INTO alumnos (usuario_id, nombre, apellidos, telefono, correo, escuela, carrera, grado, matricula, viajes_restantes, viajes_limite_mes)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 30)
-    `).run(usuarioId, nombre, apellidos, telefono, correo, escuela, carrera, grado, matricula).lastInsertRowid;
+    `).run(usuarioId, String(nombre).trim(), String(apellidos).trim(), String(telefono).trim(), String(correo).trim().toLowerCase(),
+      String(escuela).trim(), String(carrera).trim(), String(grado).trim(), matricula).lastInsertRowid;
 
     const insertAR = db.prepare(`INSERT INTO alumno_rutas (alumno_id, ruta_id, orden) VALUES (?, ?, ?)`);
-    rutaIds.forEach((rutaId, i) => insertAR.run(alumnoId, rutaId, i + 1));
+    idsRutas.forEach((rutaId, i) => insertAR.run(alumnoId, rutaId, i + 1));
 
     return alumnoId;
   });
-  alta();
+  try {
+    alta();
+  } catch (err) {
+    const dup = mensajeDuplicado(err, { correo, matricula });
+    if (dup) return res.status(409).json({ error: dup });
+    throw err;
+  }
 
   let correoEnviado = true;
   try {
     const { subject, html } = plantillaAprobacion({ nombre, usuario: usuarioLogin, password: passwordPlano });
-    await enviarCorreo({ to: correo, subject, html });
+    const r = await enviarCorreo({ to: correo, subject, html });
+    if (r.simulado) correoEnviado = false; // no hay proveedor de correo configurado: no se mandó nada
   } catch (err) {
     console.error("No se pudo enviar el correo de alta manual:", err.message);
     correoEnviado = false;
@@ -131,6 +157,37 @@ router.post("/:matricula/revocar-qr", authRequired(["desarrollo_social", "recaud
 
 // POST /api/alumnos/:matricula/baja
 // Da de baja del programa: desactiva cuenta + revoca QR. No borra el historial.
+/**
+ * POST /api/alumnos/:matricula/reenviar-acceso
+ * Genera una contraseña temporal NUEVA y la manda al correo del alumno (si el correo de la aprobación
+ * no llegó, se fue a spam o se perdió la contraseña). Solo Desarrollo Social.
+ */
+router.post("/:matricula/reenviar-acceso", authRequired(["desarrollo_social"]), async (req, res) => {
+  const matricula = String(req.params.matricula || "").trim().toLowerCase();
+  const a = db.prepare(`
+    SELECT al.id, al.nombre, al.correo, al.activo, u.id AS uid, u.usuario
+    FROM alumnos al JOIN usuarios u ON u.id = al.usuario_id
+    WHERE al.matricula = ?
+  `).get(matricula);
+  if (!a) return res.status(404).json({ error: "Alumno no encontrado." });
+  if (!a.activo) return res.status(409).json({ error: "El alumno está dado de baja. Reactívalo primero." });
+
+  const password = generarPassword();
+  db.prepare(`UPDATE usuarios SET password_hash = ?, token_version = token_version + 1 WHERE id = ?`).run(bcrypt.hashSync(password, 10), a.uid);
+
+  let correoEnviado = true;
+  try {
+    if (!a.correo) throw new Error("El alumno no tiene correo registrado.");
+    const { subject, html } = plantillaAprobacion({ nombre: a.nombre, usuario: a.usuario, password, reenvio: true });
+    const r = await enviarCorreo({ to: a.correo, subject, html });
+    if (r.simulado) correoEnviado = false;
+  } catch (err) {
+    console.error("No se pudo reenviar el acceso:", err.message);
+    correoEnviado = false;
+  }
+  res.json({ ok: true, usuario: a.usuario, password, correo: a.correo, correoEnviado });
+});
+
 router.post("/:matricula/baja", authRequired(["desarrollo_social", "recaudacion"]), (req, res) => {
   const alumno = buscarPorMatricula(req.params.matricula);
   if (!alumno) return res.status(404).json({ error: "Alumno no encontrado." });
@@ -209,11 +266,7 @@ router.get("/exportar-beneficiarios", authRequired(["desarrollo_social", "recaud
     "VIAJES RESTANTES", "ACTIVO",
   ];
 
-  function esc(v) {
-    const s = v == null ? "" : String(v);
-    if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-    return s;
-  }
+  const esc = celda;
 
   function parseRuta(nombre) {
     if (!nombre) return { de: "", hacia: "" };
@@ -262,10 +315,19 @@ router.patch("/:id", authRequired(["desarrollo_social"]), (req, res) => {
   const grado = b.grado != null ? String(b.grado).trim() : a.grado;
   const foto_url = b.fotoUrl != null ? b.fotoUrl : a.foto_url;
   const activo = b.activo != null ? (b.activo ? 1 : 0) : a.activo;
-  db.prepare(`
-    UPDATE alumnos SET nombre=?, apellidos=?, telefono=?, correo=?, escuela=?, carrera=?, grado=?, foto_url=?, activo=?
-    WHERE id=?
-  `).run(nombre, apellidos, telefono, correo, escuela, carrera, grado, foto_url, activo, id);
+  if (!nombre || !apellidos || !correo) return res.status(400).json({ error: "Nombre, apellidos y correo no pueden quedar vacíos." });
+  try {
+    db.prepare(`
+      UPDATE alumnos SET nombre=?, apellidos=?, telefono=?, correo=?, escuela=?, carrera=?, grado=?, foto_url=?, activo=?
+      WHERE id=?
+    `).run(nombre, apellidos, telefono, correo, escuela, carrera, grado, foto_url, activo, id);
+    // El estado de la cuenta de acceso sigue al del alumno
+    db.prepare(`UPDATE usuarios SET activo = ? WHERE id = ?`).run(activo, a.usuario_id);
+  } catch (err) {
+    const dup = mensajeDuplicado(err, { correo, matricula: a.matricula });
+    if (dup) return res.status(409).json({ error: dup });
+    throw err;
+  }
   res.json({ ok: true, id });
 });
 

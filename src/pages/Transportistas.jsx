@@ -4,13 +4,14 @@ import { FileSpreadsheet } from "lucide-react";
 import { useStaffSesion } from "../context/StaffSesionContext";
 import { C } from "../theme";
 import api from "../api";
+import { fechaLocalISO, hoyLocalISO } from "../utils";
 import { AppPage, Card, Btn, Field, FilterBar, inputStyle } from "../components/GovShell";
 import { descargarExcel } from "../exportExcel";
 
 export default function Transportistas() {
   const { staff, logout } = useStaffSesion();
   const navigate = useNavigate();
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyLocalISO();
   const [desde, setDesde] = useState(hoy);
   const [hasta, setHasta] = useState(hoy);
   const [choferId, setChoferId] = useState("");
@@ -51,7 +52,7 @@ export default function Transportistas() {
         { h: "90%", k: "costo90", tipo: "moneda", ancho: 12 },
         { h: "Beneficiario", k: "idBeneficiario", ancho: 18 },
       ],
-      filas: (data.filas || []).map((f) => ({ ...f, fecha: String(f.fecha).slice(0, 16), unidad: f.unidad || "—" })),
+      filas: (data.filas || []).map((f) => ({ ...f, fecha: fechaLocalISO(f.fecha), unidad: f.unidad || "—" })),
       totales: {
         costo100: (data.filas || []).reduce((s, f) => s + (Number(f.costo100) || 0), 0),
         costo90: Number(data.total90) || 0,
@@ -107,7 +108,7 @@ export default function Transportistas() {
             <tbody>
               {(data.filas || []).map((f) => (
                 <tr key={f.idViaje} style={{ borderBottom: "1px solid #eee" }}>
-                  <td style={{ padding: 6 }}>{String(f.fecha).slice(0, 16)}</td>
+                  <td style={{ padding: 6 }}>{fechaLocalISO(f.fecha)}</td>
                   <td style={{ padding: 6 }}>{f.chofer}</td>
                   <td style={{ padding: 6 }}>{f.unidad || "—"}</td>
                   <td style={{ padding: 6 }}>{f.idViaje}</td>

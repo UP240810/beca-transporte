@@ -1,9 +1,14 @@
 const jwt = require("jsonwebtoken");
+const db = require("../db");
 const { JWT_SECRET } = require("../config");
 
 // Verifica el token y adjunta el usuario a req.user.
 // Uso: authRequired() para cualquier usuario logueado,
 //      authRequired(['recaudacion']) para restringir por rol.
+//
+// Además de la firma del token, consulta la BD: si la cuenta se desactivó (baja de un
+// alumno, personal dado de baja) el token deja de servir de inmediato, sin esperar a que
+// expire. El rol y es_jefe también se toman de la BD, no del token.
 function authRequired(rolesPermitidos = null) {
   return (req, res, next) => {
     const header = req.headers.authorization || "";
@@ -13,18 +18,29 @@ function authRequired(rolesPermitidos = null) {
       return res.status(401).json({ error: "Falta el token de sesión." });
     }
 
+    let payload;
     try {
-      const payload = jwt.verify(token, JWT_SECRET);
-      req.user = payload; // { id, usuario, rol, nombre }
-
-      if (rolesPermitidos && !rolesPermitidos.includes(payload.rol)) {
-        return res.status(403).json({ error: "No tienes permiso para esto." });
-      }
-
-      next();
-    } catch (err) {
+      payload = jwt.verify(token, JWT_SECRET);
+    } catch {
       return res.status(401).json({ error: "Sesión inválida o expirada." });
     }
+
+    const fila = db.prepare(`SELECT id, usuario, rol, nombre, activo, es_jefe, token_version FROM usuarios WHERE id = ?`).get(payload.id);
+    if (!fila || !fila.activo) {
+      return res.status(401).json({ error: "Tu cuenta está desactivada o ya no existe." });
+    }
+    // La contraseña cambió (o la restableció su jefe): las sesiones anteriores dejan de servir
+    if ((Number(payload.tv) || 0) !== (Number(fila.token_version) || 0)) {
+      return res.status(401).json({ error: "Tu contraseña cambió. Vuelve a iniciar sesión." });
+    }
+
+    req.user = { ...payload, usuario: fila.usuario, rol: fila.rol, nombre: fila.nombre, es_jefe: !!fila.es_jefe };
+
+    if (rolesPermitidos && !rolesPermitidos.includes(req.user.rol)) {
+      return res.status(403).json({ error: "No tienes permiso para esto." });
+    }
+
+    next();
   };
 }
 

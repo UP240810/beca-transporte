@@ -136,7 +136,7 @@ router.get("/:id/manifiesto", authRequired(["camionero"]), (req, res) => {
   if (!ruta) return res.status(404).json({ error: "Ruta no encontrada." });
 
   const alumnos = db.prepare(`
-    SELECT a.matricula, a.nombre, a.apellidos, a.viajes_restantes
+    SELECT a.matricula, a.nombre, a.apellidos, ar.viajes_restantes
     FROM alumno_rutas ar
     JOIN alumnos a ON a.id = ar.alumno_id
     WHERE ar.ruta_id = ? AND a.activo = 1

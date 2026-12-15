@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import {
+import { Mail,
   ShieldCheck, LogOut, UserPlus, Users, X, Bus, CheckCircle2, ShieldAlert,
   FileSpreadsheet, Ban, RefreshCw, UserX, UserCheck,
 } from "lucide-react";
@@ -8,6 +8,7 @@ import { C } from "../theme";
 import { StaffLayout } from "../components/GovShell";
 import { useStaffSesion } from "../context/StaffSesionContext";
 import api from "../api";
+import { hoyLocalISO } from "../utils";
 import BrandLogos from "../components/BrandLogos";
 
 const inputStyle = { width: "100%", border: `1px solid ${C.paperDim}`, borderRadius: 9, padding: "9px 11px", fontSize: 12.5, color: C.ink, outline: "none", boxSizing: "border-box", background: "#fff" };
@@ -31,7 +32,7 @@ function FormularioAltaManual({ token, rutasDisponibles, onCreado, onCancelar })
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   function toggleRuta(id) {
-    setRutaIds((prev) => (prev.includes(id) ? prev.filter((r) => r !== id) : prev.length < 3 ? [...prev, id] : prev));
+    setRutaIds((prev) => (prev.includes(id) ? prev.filter((r) => r !== id) : prev.length < 2 ? [...prev, id] : prev));
   }
 
   async function enviar(e) {
@@ -90,7 +91,7 @@ function FormularioAltaManual({ token, rutasDisponibles, onCreado, onCancelar })
       </div>
       <Campo label="Matrícula"><input style={inputStyle} value={form.matricula} onChange={set("matricula")} placeholder="UPA-20231045" /></Campo>
 
-      <Campo label={`Ruta(s) — hasta 3 (${rutaIds.length} seleccionada${rutaIds.length !== 1 ? "s" : ""})`}>
+      <Campo label={`Ruta(s) — una, o dos si hace trasbordo (${rutaIds.length} seleccionada${rutaIds.length !== 1 ? "s" : ""})`}>
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {rutasDisponibles.map((r) => (
             <button key={r.id} type="button" onClick={() => toggleRuta(r.id)} style={{ display: "flex", alignItems: "center", gap: 8, textAlign: "left", padding: "8px 10px", borderRadius: 8, border: `1px solid ${rutaIds.includes(r.id) ? C.busBlue : C.paperDim}`, background: rutaIds.includes(r.id) ? `${C.busBlue}0F` : "#fff", cursor: "pointer" }}>
@@ -120,14 +121,15 @@ function AccionesAlumno({ alumno, token, onHecho }) {
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
-  async function accion(fn) {
+  async function accion(fn, { refrescar = true } = {}) {
     setProcesando(true);
     setError("");
     setMsg("");
     try {
       const resp = await fn();
       setMsg(resp.mensaje || "Listo.");
-      onHecho();
+      // Reenviar acceso no cambia la lista; si se recargara, el mensaje con la contraseña desaparecería
+      if (refrescar) onHecho();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -164,6 +166,17 @@ function AccionesAlumno({ alumno, token, onHecho }) {
           <button
             disabled={procesando}
             onClick={() => {
+              if (window.confirm(`¿Reenviar el acceso a ${alumno.nombre}?\n\nSe genera una contraseña temporal NUEVA y se manda a su correo. La anterior deja de funcionar.`)) {
+                accion(() => api.reenviarAcceso(alumno.matricula, token), { refrescar: false });
+              }
+            }}
+            style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.busBlue}`, background: "#fff", color: C.busBlue, fontSize: 11, fontWeight: 600, cursor: "pointer" }}
+          >
+            <Mail size={12} /> Reenviar usuario y contraseña
+          </button>
+          <button
+            disabled={procesando}
+            onClick={() => {
               if (window.confirm(`¿Dar de baja a ${alumno.nombre} del programa?\n\nSe invalidará su QR y no podrá iniciar sesión. El historial se conserva.`)) {
                 accion(() => api.bajaAlumno(alumno.matricula, token));
               }
@@ -185,7 +198,7 @@ function AccionesAlumno({ alumno, token, onHecho }) {
       <button onClick={() => { setAbierto(false); setMsg(""); setError(""); }} style={{ marginTop: 6, background: "none", border: "none", fontSize: 10.5, color: "#8993A1", cursor: "pointer" }}>
         Cerrar
       </button>
-      {msg && <div style={{ marginTop: 6, fontSize: 11, color: "#1F7A56" }}>{msg}</div>}
+      {msg && <div style={{ marginTop: 6, fontSize: 11.5, color: msg.startsWith("No se pudo") ? "#8A6114" : "#1F7A56", background: msg.startsWith("No se pudo") ? "#FFF8E7" : "transparent", borderRadius: 6, padding: msg.startsWith("No se pudo") ? 8 : 0, userSelect: "all" }}>{msg}</div>}
       {error && <div style={{ marginTop: 6, fontSize: 11, color: C.garnet }}>{error}</div>}
       {procesando && <div style={{ marginTop: 6, fontSize: 11, color: "#8993A1" }}>Procesando…</div>}
     </div>
@@ -212,7 +225,7 @@ export default function AdminAlumnos() {
   function salir() { logout(); navigate("/acceso"); }
 
   async function reporteMensual() {
-    const mes = window.prompt("Mes (YYYY-MM):", new Date().toISOString().slice(0, 7));
+    const mes = window.prompt("Mes (YYYY-MM):", hoyLocalISO().slice(0, 7));
     if (!mes) return;
     try {
       const r = await api.reportesViajesMensual(mes, staff.token);
@@ -246,9 +259,9 @@ export default function AdminAlumnos() {
         </div>
 
         <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
-          <button onClick={() => setMostrarAlta((m) => !m)} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "10px 0", borderRadius: 9, border: `1px solid ${C.busBlue}`, background: mostrarAlta ? C.busBlue : "#fff", color: mostrarAlta ? "#fff" : C.busBlue, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+          {staff?.rol === "desarrollo_social" && <button onClick={() => setMostrarAlta((m) => !m)} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "10px 0", borderRadius: 9, border: `1px solid ${C.busBlue}`, background: mostrarAlta ? C.busBlue : "#fff", color: mostrarAlta ? "#fff" : C.busBlue, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
             <UserPlus size={14} /> Alta manual
-          </button>
+          </button>}
           <button onClick={exportar} disabled={exportando} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "10px 0", borderRadius: 9, border: "none", background: C.gold, color: C.navy, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
             <FileSpreadsheet size={14} /> {exportando ? "Generando…" : "Exportar Excel"}
           </button>
@@ -276,7 +289,7 @@ export default function AdminAlumnos() {
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span style={{ fontSize: 12.5, fontWeight: 700, color: C.navy }}>{a.nombre}</span>
                   {a.activo ? (
-                    <span className="f-mono" style={{ fontSize: 11, fontWeight: 700, color: "#1F7A56" }}>{a.viajesRestantes} viajes</span>
+                    <span className="f-mono" style={{ fontSize: 11, fontWeight: 700, color: "#1F7A56" }}>{(a.saldoPorRuta || []).length > 1 ? a.saldoPorRuta.map((r) => r.viajes).join(" + ") : a.viajesRestantes} viajes</span>
                   ) : (
                     <span style={{ fontSize: 10, fontWeight: 700, color: C.garnet, background: `${C.garnet}15`, padding: "2px 8px", borderRadius: 999 }}>Baja</span>
                   )}

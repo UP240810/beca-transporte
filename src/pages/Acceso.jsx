@@ -1,18 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  GraduationCap, ShieldCheck, Wallet, Bus, ChevronRight, FileSpreadsheet,
+  ShieldCheck, Wallet, Bus, ChevronRight, FileSpreadsheet,
 } from "lucide-react";
 import { C } from "../theme";
+import { staffLoginPath } from "../staffPaths";
+import useNoIndex from "../hooks/useNoIndex";
 import { GovHeader, GovFooter, A11yWidget } from "../components/GovShell";
 
 const accesos = [
-  { to: "/alumno/login", icon: GraduationCap, t: "Beneficiario (estudiante)", d: "Saldo, historial, QR y credencial.", color: C.busBlue },
-  { to: "/admin/login", icon: ShieldCheck, t: "Desarrollo Social", d: "Solicitudes, base de datos y reportes.", color: C.navy },
-  { to: "/recarga/login", icon: Wallet, t: "Ventanilla de cobros", d: "Recargas, tickets, venta del día y devoluciones.", color: C.gold },
-  { to: "/recaudacion/login", icon: FileSpreadsheet, t: "Recaudación", d: "Reportes de recargas y movimientos.", color: C.navySoft },
-  { to: "/camionero/login", icon: Bus, t: "Chofer", d: "Cobro en ruta y reportes 90%.", color: C.busBlue },
-  { to: "/transportistas/login", icon: ShieldCheck, t: "Admin transportistas", d: "Viajes por chofer y unidad.", color: C.garnet },
+  { rol: "desarrollo_social", icon: ShieldCheck, t: "Desarrollo Social", d: "Solicitudes, base de datos y reportes.", color: C.navy },
+  { rol: "ventanilla", icon: Wallet, t: "Ventanilla de cobros", d: "Recargas, tickets, venta del día y devoluciones.", color: C.gold },
+  { rol: "recaudacion", icon: FileSpreadsheet, t: "Recaudación", d: "Reportes de recargas y movimientos.", color: C.navySoft },
+  { rol: "camionero", icon: Bus, t: "Chofer", d: "Cobro en ruta y reportes 90%.", color: C.busBlue },
+  { rol: "admin_transportistas", icon: ShieldCheck, t: "Admin transportistas", d: "Viajes por chofer y unidad.", color: C.garnet },
 ];
 
 function Reveal({ children, delay = 0, style }) {
@@ -49,23 +50,24 @@ function Reveal({ children, delay = 0, style }) {
 }
 
 export default function Acceso() {
+  useNoIndex();
   return (
     <div className="page-shell" style={{ background: C.paper, fontFamily: "var(--font-sans)", color: C.ink }}>
       <GovHeader compact />
       <main style={{ maxWidth: 960, margin: "0 auto", padding: "clamp(24px, 5vw, 44px) clamp(16px, 4vw, 24px) 48px" }}>
         <Reveal>
           <h1 style={{ fontSize: "clamp(26px, 4vw, 32px)", fontWeight: 700, color: C.navy, margin: "0 0 8px", letterSpacing: "-0.02em" }}>
-            Accesos al sistema
+            Acceso del personal municipal
           </h1>
           <p style={{ fontSize: 16.5, color: "#6b7785", marginBottom: 24 }}>
-            Elige el área que te corresponde. También puedes abrir este menú desde las tres rayas del encabezado.
+            Elige tu área para iniciar sesión. Esta página es solo para personal del H. Ayuntamiento: no la compartas.
           </p>
         </Reveal>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", gap: 12 }}>
           {accesos.map((o, i) => (
-            <Reveal key={o.to} delay={i * 80}>
+            <Reveal key={o.rol} delay={i * 80}>
               <Link
-                to={o.to}
+                to={staffLoginPath(o.rol)}
                 className="lift btn-anim"
                 style={{
                   display: "flex",

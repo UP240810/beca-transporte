@@ -4,3 +4,10 @@ data/*.db-journal
 data/*.db-wal
 data/*.db-shm
 .env
+
+# Llaves (ya no se usan; los QR se firman con QR_SECRET)
+keys/
+*.pem
+
+# Respaldos locales
+backups/

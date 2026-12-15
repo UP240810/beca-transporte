@@ -62,7 +62,9 @@ export async function encolarPendiente(evento) {
     encoladoEn: new Date().toISOString(),
   });
   await set(CLAVE_PENDIENTES, pendientes);
-  await solicitarBackgroundSync();
+  // Sin "await": si el Service Worker no está activo, navigator.serviceWorker.ready nunca se
+  // resuelve y la validación sin señal se quedaba colgada sin mostrar el resultado al chofer.
+  solicitarBackgroundSync().catch(() => {});
   return pendientes.length;
 }
 
@@ -91,7 +93,12 @@ export async function limpiarPendientes() {
 export async function solicitarBackgroundSync() {
   try {
     if (!("serviceWorker" in navigator)) return { ok: false, motivo: "sin-sw" };
-    const reg = await navigator.serviceWorker.ready;
+    // .ready no se resuelve nunca si no hay Service Worker activo: se espera como máximo 2 s
+    const reg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((resolve) => setTimeout(() => resolve(null), 2000)),
+    ]);
+    if (!reg) return { ok: false, motivo: "sw-no-activo" };
     if (!reg.sync) return { ok: false, motivo: "sin-background-sync" };
     await reg.sync.register(SYNC_TAG);
     return { ok: true };

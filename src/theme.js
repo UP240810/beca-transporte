@@ -25,5 +25,4 @@ export const RUTAS_DISPONIBLES = [
 ];
 
 // PLACEHOLDER — fechas reales de inscripción, y costo real por viaje.
-export const INSCRIPCIONES = { abre: "2026-09-01", cierra: "2026-09-15" };
 export const COSTO_POR_VIAJE = 15;

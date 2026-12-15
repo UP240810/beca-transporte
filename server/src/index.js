@@ -18,11 +18,16 @@ const app = require("./app");
 console.log("[boot] app.js cargado");
 const { PORT } = require("./config");
 const { conectarRedis } = require("./redis");
+const { asegurarBootstrap } = require("./bootstrap");
+const { resetSiSolicitado } = require("./reset");
 
 async function arrancar() {
   // Intenta Redis antes de aceptar tráfico; si falla, el rate limiter
   // sigue en memoria y la API arranca igual.
+  await resetSiSolicitado();
+  asegurarBootstrap();
   await conectarRedis();
+  console.log(`[correo] proveedor: ${require("./email").describirProveedor()}`);
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`API corriendo en http://0.0.0.0:${PORT}`);

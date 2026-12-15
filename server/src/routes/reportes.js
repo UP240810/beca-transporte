@@ -1,15 +1,16 @@
 const express = require("express");
 const db = require("../db");
+const { TZ, hoyLocal, mesLocal, fechaValida } = require("../tiempo");
 const { authRequired } = require("../middleware/auth");
 const { partesBoleto } = require("../porcentajes");
 
 const router = express.Router();
 
 function rango(req) {
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyLocal();
   return {
-    desde: (req.query.desde || hoy).slice(0, 10),
-    hasta: (req.query.hasta || hoy).slice(0, 10),
+    desde: fechaValida(req.query.desde) || hoy,
+    hasta: fechaValida(req.query.hasta) || hoy,
   };
 }
 
@@ -21,11 +22,21 @@ router.get("/recargas", authRequired(["recaudacion", "ventanilla", "desarrollo_s
            a.matricula, a.nombre, a.apellidos
     FROM recargas rec
     JOIN alumnos a ON a.id = rec.alumno_id
-    WHERE date(rec.creado_en) >= date(?) AND date(rec.creado_en) <= date(?)
+    WHERE date(rec.creado_en, ${TZ}) >= date(?) AND date(rec.creado_en, ${TZ}) <= date(?)
     ORDER BY rec.creado_en
   `).all(desde, hasta);
+  const devoluciones = db.prepare(`
+    SELECT dv.id, dv.folio, dv.viajes, dv.monto, dv.motivo, dv.creado_en, a.matricula, a.nombre, a.apellidos,
+           u.usuario AS atendido_por
+    FROM devoluciones dv
+    JOIN alumnos a ON a.id = dv.alumno_id
+    JOIN usuarios u ON u.id = dv.ventanilla_usuario_id
+    WHERE date(dv.creado_en, ${TZ}) >= date(?) AND date(dv.creado_en, ${TZ}) <= date(?)
+    ORDER BY dv.creado_en
+  `).all(desde, hasta);
   const total = filas.reduce((s, f) => s + (f.monto || 0), 0);
-  res.json({ desde, hasta, total, filas });
+  const totalDevuelto = devoluciones.reduce((s, f) => s + (f.monto || 0), 0);
+  res.json({ desde, hasta, total, totalDevuelto, totalNeto: total - totalDevuelto, filas, devoluciones });
 });
 
 /** Movimientos de un beneficiario por rango — recaudación */
@@ -36,17 +47,17 @@ router.get("/beneficiario/:matricula", authRequired(["recaudacion", "desarrollo_
 
   const recargas = db.prepare(`
     SELECT id, folio, viajes, monto, creado_en FROM recargas
-    WHERE alumno_id = ? AND date(creado_en) >= date(?) AND date(creado_en) <= date(?)
+    WHERE alumno_id = ? AND date(creado_en, ${TZ}) >= date(?) AND date(creado_en, ${TZ}) <= date(?)
     ORDER BY creado_en
   `).all(alumno.id, desde, hasta);
 
   const viajes = db.prepare(`
-    SELECT vc.id, vc.resultado, vc.creado_en, r.nombre as ruta, r.costo_por_viaje,
+    SELECT vc.id, vc.resultado, vc.creado_en, r.nombre as ruta, COALESCE(vc.costo_boleto, r.costo_por_viaje) AS costo_por_viaje,
            u.nombre as chofer
     FROM viajes_consumidos vc
     LEFT JOIN rutas r ON r.id = vc.ruta_id
     LEFT JOIN usuarios u ON u.id = vc.operador_usuario_id
-    WHERE vc.alumno_id = ? AND date(vc.creado_en) >= date(?) AND date(vc.creado_en) <= date(?)
+    WHERE vc.alumno_id = ? AND date(vc.creado_en, ${TZ}) >= date(?) AND date(vc.creado_en, ${TZ}) <= date(?)
     ORDER BY vc.creado_en
   `).all(alumno.id, desde, hasta);
 
@@ -67,14 +78,14 @@ router.get("/beneficiario/:matricula", authRequired(["recaudacion", "desarrollo_
 
 /** Viajes mensuales DS — costos 100%, 90%, 50% */
 router.get("/viajes-mensual", authRequired(["desarrollo_social", "recaudacion"]), (req, res) => {
-  const mes = (req.query.mes || new Date().toISOString().slice(0, 7)).slice(0, 7);
+  const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || "").slice(0, 7)) ? String(req.query.mes).slice(0, 7) : mesLocal();
   const filas = db.prepare(`
-    SELECT vc.id, vc.creado_en, vc.resultado, r.nombre as ruta, r.costo_por_viaje,
+    SELECT vc.id, vc.creado_en, vc.resultado, r.nombre as ruta, COALESCE(vc.costo_boleto, r.costo_por_viaje) AS costo_por_viaje,
            a.matricula, a.nombre, a.apellidos
     FROM viajes_consumidos vc
     LEFT JOIN rutas r ON r.id = vc.ruta_id
     JOIN alumnos a ON a.id = vc.alumno_id
-    WHERE strftime('%Y-%m', vc.creado_en) = ?
+    WHERE strftime('%Y-%m', vc.creado_en, ${TZ}) = ?
       AND vc.resultado = 'valido'
     ORDER BY vc.creado_en
   `).all(mes);
@@ -106,7 +117,7 @@ router.get("/transportistas", authRequired(["admin_transportistas", "recaudacion
 
   let sql = `
     SELECT vc.id as id_viaje, vc.creado_en, vc.resultado,
-           r.nombre as ruta, r.costo_por_viaje,
+           r.nombre as ruta, COALESCE(vc.costo_boleto, r.costo_por_viaje) AS costo_por_viaje,
            a.matricula as id_beneficiario, a.nombre, a.apellidos,
            u.id as id_chofer, u.nombre as chofer,
            un.id as unidad_id, un.codigo as unidad
@@ -116,7 +127,7 @@ router.get("/transportistas", authRequired(["admin_transportistas", "recaudacion
     LEFT JOIN usuarios u ON u.id = vc.operador_usuario_id
     LEFT JOIN camionero_perfil cp ON cp.usuario_id = u.id
     LEFT JOIN unidades un ON un.id = cp.unidad_id
-    WHERE date(vc.creado_en) >= date(?) AND date(vc.creado_en) <= date(?)
+    WHERE date(vc.creado_en, ${TZ}) >= date(?) AND date(vc.creado_en, ${TZ}) <= date(?)
       AND vc.resultado = 'valido'
   `;
   const params = [desde, hasta];
@@ -156,7 +167,7 @@ router.get("/chofer", authRequired(["camionero"]), (req, res) => {
   const { desde, hasta } = rango(req);
   const detallado = req.query.detallado === "1" || req.query.detallado === "true";
   const filas = db.prepare(`
-    SELECT vc.id as id_viaje, vc.creado_en, r.nombre as ruta, r.costo_por_viaje,
+    SELECT vc.id as id_viaje, vc.creado_en, r.nombre as ruta, COALESCE(vc.costo_boleto, r.costo_por_viaje) AS costo_por_viaje,
            a.matricula, a.nombre, a.apellidos,
            un.codigo as unidad
     FROM viajes_consumidos vc
@@ -166,7 +177,7 @@ router.get("/chofer", authRequired(["camionero"]), (req, res) => {
     LEFT JOIN unidades un ON un.id = cp.unidad_id
     WHERE vc.operador_usuario_id = ?
       AND vc.resultado = 'valido'
-      AND date(vc.creado_en) >= date(?) AND date(vc.creado_en) <= date(?)
+      AND date(vc.creado_en, ${TZ}) >= date(?) AND date(vc.creado_en, ${TZ}) <= date(?)
     ORDER BY vc.creado_en
   `).all(req.user.id, req.user.id, desde, hasta);
 

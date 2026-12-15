@@ -4,15 +4,16 @@ import { FileSpreadsheet } from "lucide-react";
 import { useStaffSesion } from "../context/StaffSesionContext";
 import { C } from "../theme";
 import api from "../api";
+import { fechaLocalISO, hoyLocalISO } from "../utils";
 import { AppPage, Card, Btn, Field, FilterBar, inputStyle } from "../components/GovShell";
 import { descargarExcel } from "../exportExcel";
 
-const fechaCorta = (v) => String(v || "").slice(0, 16).replace("T", " ");
+const fechaCorta = (v) => fechaLocalISO(v);
 
 export default function Recaudacion() {
   const { staff, logout } = useStaffSesion();
   const navigate = useNavigate();
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyLocalISO();
   const [desde, setDesde] = useState(hoy);
   const [hasta, setHasta] = useState(hoy);
   const [matricula, setMatricula] = useState("");
@@ -110,7 +111,7 @@ export default function Recaudacion() {
       variant="finanzas"
       userLabel={staff?.nombre}
       onLogout={() => { logout(); navigate("/acceso"); }}
-      maxWidth={980}
+      maxWidth={1100}
     >
       <Card style={{ marginBottom: 16 }}>
         <FilterBar>
@@ -130,7 +131,12 @@ export default function Recaudacion() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
             <div>
               <strong style={{ color: C.navy }}>Recargas {data.desde} → {data.hasta}</strong>
-              <div style={{ color: C.busBlue, fontWeight: 700, marginTop: 2 }}>Total: ${Number(data.total).toLocaleString("es-MX")}</div>
+              <div style={{ color: C.busBlue, fontWeight: 700, marginTop: 2 }}>Total recargado: ${Number(data.total).toLocaleString("es-MX")}</div>
+              {Number(data.totalDevuelto) > 0 && (
+                <div style={{ color: C.garnet, fontWeight: 700, marginTop: 2 }}>
+                  Devoluciones: −${Number(data.totalDevuelto).toLocaleString("es-MX")} · Neto: ${Number(data.totalNeto).toLocaleString("es-MX")}
+                </div>
+              )}
             </div>
             <Btn variant="excel" icon={FileSpreadsheet} onClick={excelRecargas} disabled={!data.filas?.length}>Exportar a Excel</Btn>
           </div>
@@ -152,6 +158,15 @@ export default function Recaudacion() {
                   <td style={{ padding: 8 }}>{f.matricula} — {f.nombre} {f.apellidos}</td>
                   <td style={{ padding: 8, textAlign: "right" }}>{f.viajes}</td>
                   <td style={{ padding: 8, textAlign: "right" }}>${f.monto}</td>
+                </tr>
+              ))}
+              {(data.devoluciones || []).map((f) => (
+                <tr key={`d${f.id}`} style={{ borderBottom: "1px solid #eee", color: C.garnet }}>
+                  <td style={{ padding: 8 }}>{fechaCorta(f.creado_en)}</td>
+                  <td style={{ padding: 8 }}>{f.folio}</td>
+                  <td style={{ padding: 8 }}>{f.matricula} — {f.nombre} {f.apellidos} · Devolución: {f.motivo}</td>
+                  <td style={{ padding: 8, textAlign: "right" }}>−{f.viajes}</td>
+                  <td style={{ padding: 8, textAlign: "right" }}>−${f.monto}</td>
                 </tr>
               ))}
               {!data.filas?.length && (

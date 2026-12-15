@@ -12,9 +12,27 @@ import { formatFechaHora } from "../utils";
 import api from "../api";
 import { descargarCredencialPDF, descargarPasePNG } from "../credencial";
 import BrandLogos from "../components/BrandLogos";
+import TutorialPrimerIngreso from "../components/TutorialPrimerIngreso";
 
 function AvisoSaldo({ alumno }) {
   if (!alumno) return null;
+  const tramoSinSaldo = alumno.dosRutas ? (alumno.rutas || []).find((r) => r.viajes <= 0) : null;
+  if (tramoSinSaldo && alumno.viajesRestantes > 0) {
+    return (
+      <div style={{
+        background: `${C.garnet}12`, border: `1px solid ${C.garnet}`, borderRadius: 12,
+        padding: "12px 14px", marginBottom: 14, display: "flex", gap: 10, alignItems: "flex-start",
+      }}>
+        <AlertTriangle size={18} color={C.garnet} style={{ flexShrink: 0, marginTop: 1 }} />
+        <div>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: C.garnet }}>Sin viajes en la ruta {tramoSinSaldo.nombre}</div>
+          <div style={{ fontSize: 11.5, color: "#5B6675", marginTop: 3, lineHeight: 1.4 }}>
+            Tienes dos rutas y cada una lleva su propio saldo. Recarga en la ventanilla de la Presidencia Municipal para poder subir a ese camión.
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (alumno.sinSaldo || alumno.viajesRestantes <= 0) {
     return (
       <div style={{
@@ -40,7 +58,9 @@ function AvisoSaldo({ alumno }) {
         <AlertTriangle size={18} color="#8A6114" style={{ flexShrink: 0, marginTop: 1 }} />
         <div>
           <div style={{ fontSize: 12.5, fontWeight: 700, color: "#8A6114" }}>
-            Te quedan solo {alumno.viajesRestantes} viaje{alumno.viajesRestantes === 1 ? "" : "s"}
+            {alumno.dosRutas
+              ? `Te quedan solo ${alumno.viajesCompletos} viaje${alumno.viajesCompletos === 1 ? "" : "s"} completo${alumno.viajesCompletos === 1 ? "" : "s"}`
+              : `Te quedan solo ${alumno.viajesRestantes} viaje${alumno.viajesRestantes === 1 ? "" : "s"}`}
           </div>
           <div style={{ fontSize: 11.5, color: "#5B6675", marginTop: 3, lineHeight: 1.4 }}>
             Acércate pronto a ventanilla para recargar y no quedarte sin pase en el camión.
@@ -134,6 +154,15 @@ const estiloBotonDescarga = (deshabilitado) => ({
 });
 
 export default function AlumnoDashboard() {
+  const { token } = useSesion();
+  return (
+    <TutorialPrimerIngreso rol="alumno" token={token}>
+      <PanelAlumno />
+    </TutorialPrimerIngreso>
+  );
+}
+
+function PanelAlumno() {
   const navigate = useNavigate();
   const { alumno, token, logout, cargando, refrescar } = useSesion();
   const [qrImg, setQrImg] = useState(null);
@@ -171,6 +200,8 @@ export default function AlumnoDashboard() {
   useEffect(() => {
     if (!pase || paseUsado) return undefined;
     const id = setInterval(async () => {
+      // Con la app en segundo plano o sin señal no se consulta (ahorra datos y batería)
+      if (document.hidden || navigator.onLine === false) return;
       if (Date.now() >= pase.expiraEn) { generarPase(); return; }
       try {
         const r = await api.paseEstado(pase.jti, token);
@@ -283,7 +314,9 @@ export default function AlumnoDashboard() {
               </div>
             </div>
             <div style={{ fontSize: 11.5, color: C.skyBlue, marginBottom: 4 }}>
-              Saldo: <strong className="f-mono" style={{ color: "#fff", fontSize: 15 }}>{alumno.viajesRestantes}</strong> {alumno.viajesRestantes === 1 ? "viaje" : "viajes"}
+              Saldo: {alumno.dosRutas
+                ? <><strong className="f-mono" style={{ color: "#fff", fontSize: 15 }}>{alumno.viajesCompletos}</strong> {alumno.viajesCompletos === 1 ? "viaje completo" : "viajes completos"}</>
+                : <><strong className="f-mono" style={{ color: "#fff", fontSize: 15 }}>{alumno.viajesRestantes}</strong> {alumno.viajesRestantes === 1 ? "viaje" : "viajes"}</>}
               {" · "}<strong className="f-mono" style={{ color: "#fff", fontSize: 15 }}>{formatoPesos(alumno.saldoPesos)}</strong>
             </div>
             <div style={{ fontSize: 9.5, color: C.skyBlue, opacity: 0.85 }}>Ciclo escolar 2026–2027</div>
@@ -336,7 +369,7 @@ export default function AlumnoDashboard() {
           </div>
           {alumno.rutas.map((r, i) => {
             const boleto = Number(r.costoPorViaje) || 0;
-            const paga = boleto > 0 ? Math.max(1, Math.round(boleto * 0.4)) : (alumno.costoEstudiante || 0);
+            const paga = Number(r.costoEstudiante) || (boleto > 0 ? Math.max(1, Math.round(boleto * 0.4)) : 0);
             return (
             <div
               key={i}
@@ -348,8 +381,8 @@ export default function AlumnoDashboard() {
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: C.navy }}>{r.nombre}</span>
-                <span className="f-mono" style={{ fontSize: 9.5, fontWeight: 700, color: "#fff", background: C.garnet, borderRadius: 999, padding: "3px 8px", flexShrink: 0 }}>
-                  -{r.descuento}
+                <span className="f-mono" style={{ fontSize: 10.5, fontWeight: 700, color: "#fff", background: r.viajes > 0 ? "#1F7A56" : C.garnet, borderRadius: 999, padding: "3px 9px", flexShrink: 0 }}>
+                  {r.viajes} {r.viajes === 1 ? "viaje" : "viajes"}
                 </span>
               </div>
               <div style={{ marginTop: 6, fontSize: 11.5, color: "#5B6675", lineHeight: 1.4 }}>
@@ -377,13 +410,17 @@ export default function AlumnoDashboard() {
             <div style={{ textAlign: "right" }}>
               <div style={{ fontSize: 10.5, color: "#8993A1" }}>Saldo actual</div>
               <div className="f-mono" style={{ fontSize: 20, fontWeight: 700, color: alumno.viajesRestantes <= 0 ? C.garnet : "#1F7A56" }}>
-                {alumno.viajesRestantes} <span style={{ fontSize: 11, fontWeight: 600 }}>{alumno.viajesRestantes === 1 ? "viaje" : "viajes"}</span>
+                {alumno.dosRutas
+                  ? <>{alumno.viajesCompletos} <span style={{ fontSize: 11, fontWeight: 600 }}>{alumno.viajesCompletos === 1 ? "completo" : "completos"}</span></>
+                  : <>{alumno.viajesRestantes} <span style={{ fontSize: 11, fontWeight: 600 }}>{alumno.viajesRestantes === 1 ? "viaje" : "viajes"}</span></>}
               </div>
               <div className="f-mono" style={{ fontSize: 14, fontWeight: 700, color: alumno.viajesRestantes <= 0 ? C.garnet : C.navy, marginTop: 2 }}>
                 {formatoPesos(alumno.saldoPesos)} <span style={{ fontSize: 10, fontWeight: 600, color: "#8993A1" }}>en pesos (tu 40%)</span>
                 {alumno.costoEstudiante != null && (
                   <div style={{ fontSize: 11, color: "#8993A1", marginTop: 4, fontWeight: 500 }}>
-                    Cada viaje te descuenta {formatoPesos(alumno.costoEstudiante)} (40% del boleto)
+                    {alumno.dosRutas
+                      ? <>Viaje completo (2 camiones): {formatoPesos(alumno.costoEstudiante)}</>
+                      : <>Cada viaje te descuenta {formatoPesos(alumno.costoEstudiante)} (40% del boleto)</>}
                   </div>
                 )}
               </div>
@@ -401,6 +438,11 @@ export default function AlumnoDashboard() {
 
         <div style={{ marginTop: 16, marginBottom: 8, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontSize: 10.5, color: "#8993A1" }}>
           <Wallet size={12} /> Recargas solo en efectivo · Presidencia Municipal de Calvillo
+        </div>
+        <div style={{ textAlign: "center", marginBottom: 12 }}>
+          <button type="button" onClick={() => window.dispatchEvent(new Event("abrir-tutorial-rol"))} style={{ background: "none", border: "none", color: C.busBlue, fontWeight: 700, fontSize: 12, textDecoration: "underline", cursor: "pointer", fontFamily: "inherit" }}>
+            Ver otra vez el tutorial
+          </button>
         </div>
       </div>
     </StaffLayout>

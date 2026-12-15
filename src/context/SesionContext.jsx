@@ -41,6 +41,15 @@ export function SesionProvider({ children }) {
     setAlumno(null);
   }
 
+  // Si el servidor responde 401 con nuestro token (venció, o se dio de baja la cuenta), se cierra la sesión.
+  useEffect(() => {
+    const alExpirar = (e) => {
+      if (e.detail?.token && e.detail.token === localStorage.getItem("alumno_token")) logout();
+    };
+    window.addEventListener("sesion-expirada", alExpirar);
+    return () => window.removeEventListener("sesion-expirada", alExpirar);
+  }, []);
+
   async function refrescar() {
     if (!token) return null;
     try {

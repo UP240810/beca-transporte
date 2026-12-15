@@ -1,8 +1,10 @@
 const express = require("express");
 const db = require("../db");
+const { TZ, hoyLocal, mesLocal } = require("../tiempo");
 const { authRequired } = require("../middleware/auth");
 const { firmarPaseQR, firmarCredencialQR } = require("../qr");
 const { cobroEstudiante } = require("../porcentajes");
+const { rutasConSaldo, costoViajeCompleto, saldoPesos, viajesCompletos } = require("../saldos");
 
 const router = express.Router();
 
@@ -18,11 +20,7 @@ router.get("/me", authRequired(["alumno"]), (req, res) => {
     return res.status(403).json({ error: "Tu cuenta está dada de baja del programa de becas." });
   }
 
-  const rutas = db.prepare(`
-    SELECT r.nombre, r.descuento_pct, r.costo_por_viaje FROM alumno_rutas ar
-    JOIN rutas r ON r.id = ar.ruta_id
-    WHERE ar.alumno_id = ? ORDER BY ar.orden
-  `).all(alumno.id);
+  const rutas = rutasConSaldo(alumno.id);
 
   const ultimoViaje = db.prepare(`
     SELECT creado_en FROM viajes_consumidos WHERE alumno_id = ? AND resultado = 'valido'
@@ -32,10 +30,13 @@ router.get("/me", authRequired(["alumno"]), (req, res) => {
   const usadosMes = db.prepare(`
     SELECT COUNT(*) as n FROM viajes_consumidos
     WHERE alumno_id = ? AND resultado = 'valido'
-    AND strftime('%Y-%m', creado_en) = strftime('%Y-%m', 'now')
+    AND strftime('%Y-%m', creado_en, ${TZ}) = strftime('%Y-%m', 'now', ${TZ})
   `).get(alumno.id).n;
 
-  const costoEstudiante = cobroEstudiante(rutas[0]?.costo_por_viaje || 15);
+  // Con una ruta: su 40 %. Con dos (trasbordo): lo que cuesta un viaje completo (un viaje en cada tramo).
+  const costoEstudiante = costoViajeCompleto(rutas) || cobroEstudiante(15);
+  const minimoTramo = rutas.length ? Math.min(...rutas.map((r) => r.viajes)) : 0;
+  const total = alumno.viajes_restantes;
 
   res.json({
     nombre: alumno.nombre,
@@ -43,20 +44,26 @@ router.get("/me", authRequired(["alumno"]), (req, res) => {
     matricula: alumno.matricula,
     escuela: alumno.escuela,
     foto: alumno.foto_url,
+    dosRutas: rutas.length > 1,
     rutas: rutas.map((r) => ({
+      id: r.id,
       nombre: r.nombre,
-      descuento: `${r.descuento_pct}%`,
-      costoPorViaje: r.costo_por_viaje,
+      codigo: r.codigo,
+      costoPorViaje: r.costoBoleto,
+      costoEstudiante: r.costoEstudiante,
+      viajes: r.viajes,
     })),
-    viajesRestantes: alumno.viajes_restantes,
+    viajesRestantes: total,
+    viajesCompletos: viajesCompletos(rutas),
     // Lo que paga el estudiante por viaje (40% del boleto) y su saldo equivalente en pesos
-    costoEstudiante: costoEstudiante,
-    saldoPesos: alumno.viajes_restantes * costoEstudiante,
+    costoEstudiante,
+    saldoPesos: saldoPesos(rutas),
     viajesLimiteMes: alumno.viajes_limite_mes,
     viajesUsadosMes: usadosMes,
     ultimoUso: ultimoViaje ? ultimoViaje.creado_en : null,
-    pocosViajes: alumno.viajes_restantes > 0 && alumno.viajes_restantes <= UMBRAL_POCOS_VIAJES,
-    sinSaldo: alumno.viajes_restantes <= 0,
+    pocosViajes: minimoTramo > 0 && minimoTramo <= UMBRAL_POCOS_VIAJES,
+    // Con dos rutas basta con que un tramo se quede en cero para avisar
+    sinSaldo: total <= 0 || minimoTramo <= 0,
     umbralPocosViajes: UMBRAL_POCOS_VIAJES,
   });
 });
@@ -73,7 +80,7 @@ router.get("/historial", authRequired(["alumno"]), (req, res) => {
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
 
   const recargas = db.prepare(`
-    SELECT id, viajes, monto, creado_en
+    SELECT id, folio, viajes, monto, creado_en
     FROM recargas
     WHERE alumno_id = ?
     ORDER BY creado_en DESC
@@ -81,7 +88,7 @@ router.get("/historial", authRequired(["alumno"]), (req, res) => {
   `).all(alumno.id, limit);
 
   const viajes = db.prepare(`
-    SELECT vc.id, vc.resultado, vc.creado_en, r.nombre AS ruta_nombre, r.costo_por_viaje
+    SELECT vc.id, vc.resultado, vc.creado_en, r.nombre AS ruta_nombre, COALESCE(vc.costo_boleto, r.costo_por_viaje) AS costo_por_viaje
     FROM viajes_consumidos vc
     JOIN rutas r ON r.id = vc.ruta_id
     WHERE vc.alumno_id = ?
@@ -89,7 +96,26 @@ router.get("/historial", authRequired(["alumno"]), (req, res) => {
     LIMIT ?
   `).all(alumno.id, limit);
 
+  const devoluciones = db.prepare(`
+    SELECT id, folio, viajes, monto, motivo, creado_en FROM devoluciones
+    WHERE alumno_id = ? ORDER BY creado_en DESC LIMIT ?
+  `).all(alumno.id, limit);
+
   const movimientos = [];
+
+  for (const d of devoluciones) {
+    movimientos.push({
+      id: `devolucion-${d.id}`,
+      tipo: "devolucion",
+      titulo: "Devolución en ventanilla",
+      detalle: `${d.viajes} viaje${d.viajes === 1 ? "" : "s"} · $${d.monto}${d.folio ? ` · ${d.folio}` : ""}`,
+      fecha: d.creado_en,
+      viajes: -d.viajes,
+      monto: -d.monto,
+      folio: d.folio || null,
+      signo: "-",
+    });
+  }
 
   for (const r of recargas) {
     movimientos.push({
@@ -161,7 +187,7 @@ router.get("/qr-token", authRequired(["alumno"]), (req, res) => {
   }
   // Pase descargable (PNG para cuando no cargue la página): solo con saldo disponible
   const descargable = req.query.descargable === "1";
-  if (descargable && alumno.viajes_restantes <= 0) {
+  if (descargable && Number(alumno.viajes_restantes) <= 0) {
     return res.status(403).json({ error: "Necesitas saldo para generar un pase descargable. Recarga en la Presidencia Municipal." });
   }
   const { token, jti, exp } = firmarPaseQR(alumno, descargable ? { vigencia: process.env.PASE_DESCARGABLE_VIGENCIA || "7d" } : {});

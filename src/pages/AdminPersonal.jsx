@@ -18,7 +18,8 @@ const ROL_LABEL = {
 };
 
 const HOME = {
-  recaudacion: "/admin/solicitudes",
+  admin_transportistas: "/transportistas",
+  recaudacion: "/recaudacion",
   ventanilla: "/recarga",
   camionero: "/camionero",
   contabilidad: "/contabilidad",
@@ -135,7 +136,7 @@ export default function AdminPersonal() {
           <form onSubmit={crear} style={{ background: "#fff", border: `1px solid ${C.paperDim}`, borderRadius: 14, padding: 14, marginBottom: 14 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
               <UserPlus size={16} color={C.navy} />
-              <span style={{ fontSize: 13, fontWeight: 700, color: C.navy }}>Dar de alta</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: C.navy }}>Dar de alta: {data?.gestiona?.singular || "persona"}</span>
             </div>
             <input
               required
@@ -146,7 +147,7 @@ export default function AdminPersonal() {
             />
             <input
               required
-              placeholder="Usuario de acceso (ej. ventanilla.03)"
+              placeholder={`Usuario de acceso (ej. ${{ ventanilla: "caja.03", camionero: "chofer.05", desarrollo_social: "analista.02" }[data?.gestiona?.rol] || "usuario.01"})`}
               value={form.usuario}
               onChange={(e) => setForm((f) => ({ ...f, usuario: e.target.value.toLowerCase() }))}
               style={{ width: "100%", boxSizing: "border-box", marginBottom: 8, padding: "10px 12px", borderRadius: 9, border: `1px solid ${C.paperDim}`, fontSize: 13 }}
@@ -167,13 +168,13 @@ export default function AdminPersonal() {
 
         {!soyJefe && (
           <div style={{ fontSize: 12, color: "#6b7785", marginBottom: 12, display: "flex", gap: 6, alignItems: "center" }}>
-            <Shield size={14} /> Solo el jefe de área puede dar de alta o desactivar personal.
+            <Shield size={14} /> Solo el jefe de área puede dar de alta o desactivar personal. Tú puedes cambiar tu contraseña en “Mi cuenta”.
           </div>
         )}
 
         <div style={{ background: "#fff", border: `1px solid ${C.paperDim}`, borderRadius: 14, overflow: "hidden" }}>
           <div style={{ padding: "12px 14px", borderBottom: `1px solid ${C.paperDim}`, fontSize: 12, fontWeight: 700, color: C.navy }}>
-            Equipo ({data?.personal?.length ?? 0})
+            {data?.gestiona?.etiqueta || "Equipo"} ({data?.personal?.length ?? 0})
           </div>
           {cargando && <div style={{ padding: 16, textAlign: "center", fontSize: 12, color: "#8993A1" }}>Cargando…</div>}
           {!cargando && (data?.personal || []).map((p) => (

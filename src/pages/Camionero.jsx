@@ -9,6 +9,7 @@ import { C } from "../theme";
 import { StaffLayout, Btn } from "../components/GovShell";
 import { useStaffSesion } from "../context/StaffSesionContext";
 import api from "../api";
+import { fechaLocalISO, hoyLocalISO } from "../utils";
 import { descargarExcel } from "../exportExcel";
 import {
   guardarManifiesto, obtenerManifiesto, evaluarLocal, descontarLocal,
@@ -21,7 +22,7 @@ const ESTADOS = {
   "ruta-incorrecta": { color: "#fff", bg: C.garnet, icon: XCircle, titulo: "RUTA INCORRECTA", msg: "Este estudiante no tiene descuento en la ruta de este turno." },
   "sin-saldo": { color: "#fff", bg: "#B45309", icon: AlertTriangle, titulo: "SALDO INSUFICIENTE", msg: "Debe recargar en la Presidencia Municipal." },
   revocado: { color: "#fff", bg: "#6B1F2A", icon: XCircle, titulo: "PASE REVOCADO", msg: "QR invalidado o alumno dado de baja." },
-  cooldown: { color: "#fff", bg: "#B45309", icon: XCircle, titulo: "ESPERA 30 MIN", msg: "Este estudiante ya viajó hace menos de media hora." },
+  cooldown: { color: "#fff", bg: "#B45309", icon: XCircle, titulo: "ESPERA 30 MIN", msg: "Este estudiante ya viajó en esta ruta hace menos de media hora." },
   "pase-usado": { color: "#fff", bg: "#7A1F1F", icon: XCircle, titulo: "PASE YA USADO", msg: "Este pase ya fue utilizado. Debe mostrar el pase nuevo desde su app." },
   "no-encontrado": { color: "#fff", bg: C.garnet, icon: XCircle, titulo: "NO RECONOCIDO", msg: "No está en el manifiesto de esta ruta (offline) o no existe." },
 };
@@ -37,8 +38,8 @@ function nuevaClave() {
   return `R${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.toUpperCase();
 }
 
-const fmtHora = (v) => (v ? String(v).slice(11, 16) : "—");
-const fmtFecha = (v) => (v ? String(v).slice(0, 10).split("-").reverse().join("/") : "—");
+const fmtHora = (v) => (v ? fechaLocalISO(v).slice(11, 16) : "—");
+const fmtFecha = (v) => (v ? fechaLocalISO(v).slice(0, 10).split("-").reverse().join("/") : "—");
 const fmtFechaHora = (v) => (v ? `${fmtFecha(v)} ${fmtHora(v)}` : "—");
 
 /** Beep corto con Web Audio — tono distinto según resultado */
@@ -140,7 +141,7 @@ function Stat({ valor, label, bg, color }) {
 /** Resumen de una ruta (al terminarla o desde el historial) */
 function ResumenRecorrido({ r, aviso, onVolver, volverLabel = "Volver" }) {
   function exportar() {
-    descargarExcel(`ruta_${String(r.iniciadoEn || "").slice(0, 10)}_${r.clave}`, [{
+    descargarExcel(`ruta_${fechaLocalISO(r.iniciadoEn).slice(0, 10)}_${r.clave}`, [{
       nombre: "Ruta",
       titulo: `Recorrido ${r.ruta?.nombre || ""}`,
       subtitulo: `Inicio: ${fmtFechaHora(r.iniciadoEn)} · Fin: ${r.terminadoEn ? fmtFechaHora(r.terminadoEn) : "en curso"}${r.unidad ? ` · Unidad ${r.unidad}` : ""}`,
@@ -261,12 +262,15 @@ export default function Camionero() {
   const [resumenFin, setResumenFin] = useState(null);
   const [avisoFin, setAvisoFin] = useState("");
 
+  // Tutorial obligatorio la primera vez que el chofer inicia sesión (y repaso opcional después)
+  const setVerTutorial = () => window.dispatchEvent(new Event("abrir-tutorial-rol"));
+
   const [historial, setHistorial] = useState(null);
   const [cargandoHist, setCargandoHist] = useState(false);
   const [detalle, setDetalle] = useState(null);
 
   // reportes del chofer (se conservan del diseño anterior)
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyLocalISO();
   const [repDesde, setRepDesde] = useState(hoy);
   const [repHasta, setRepHasta] = useState(hoy);
   const [rep, setRep] = useState(null);
@@ -411,11 +415,13 @@ export default function Camionero() {
     if (!matricula) { setError("No se pudo leer este código sin conexión."); return; }
     // Cooldown local 30 min entre validaciones del mismo alumno
     const hace30 = Date.now() - 30 * 60 * 1000;
-    const reciente = escaneos.find((e) => e.matricula === matricula && e.resultado === "valido" && Date.parse(String(e.hora).replace(" ", "T")) >= hace30);
+    // e.hora se guarda en UTC sin "Z": sin la Z el navegador la leía como hora local (6 h en el futuro)
+    // y el estudiante quedaba bloqueado ~6 horas en lugar de 30 minutos.
+    const reciente = escaneos.find((e) => e.matricula === matricula && e.resultado === "valido" && Date.parse(`${String(e.hora).replace(" ", "T")}Z`) >= hace30);
     if (reciente) {
       mostrarResultado({
         resultado: "cooldown",
-        mensaje: "Este estudiante ya fue validado hace menos de 30 minutos.",
+        mensaje: "Este estudiante ya fue validado en esta ruta hace menos de 30 minutos.",
         alumno: { nombre: reciente.nombre, matricula, ruta: activo.rutaNombre, viajesRestantes: "—" },
       });
       return;
@@ -508,6 +514,8 @@ export default function Camionero() {
   }
 
   const encabezado = (titulo) => ({ title: titulo, userLabel: staff?.nombre, onLogout: salir, maxWidth: 760 });
+
+
 
   // —— Resultado de un escaneo a pantalla completa ——
   if (vista === "escaneando" && resultado) {
@@ -717,7 +725,7 @@ export default function Camionero() {
                   <div style={{ fontSize: 15, fontWeight: 600, color: ruta === r.nombre ? C.navy : C.ink }}>
                     {r.codigo ? <span className="f-mono" style={{ color: C.busBlue, marginRight: 6 }}>{r.codigo}</span> : null}{r.nombre}
                   </div>
-                  <div style={{ fontSize: 12, color: "#8993A1" }}>${r.costo_por_viaje} por viaje · {r.descuento_pct}% desc.</div>
+                  <div style={{ fontSize: 12, color: "#8993A1" }}>{Number(r.costo_por_viaje) > 0 ? `Boleto $${r.costo_por_viaje}` : "Sin precio todavía"}</div>
                 </div>
               </button>
             ))}
@@ -766,6 +774,7 @@ export default function Camionero() {
           {activo && opcion(PlayCircle, "Continuar ruta en curso", `${activo.rutaNombre} · ${escaneos.length} escaneos`, continuarRuta, true)}
           {opcion(Bus, "Empezar ruta nueva", activo ? "Primero termina la ruta en curso" : "Elige la ruta y empieza a validar pases", () => (activo ? continuarRuta() : setVista("nueva")), !activo)}
           {opcion(History, "Ver viajes anteriores", "Historial de las rutas que ya hiciste", abrirHistorial, false)}
+          {opcion(PlayCircle, "Ver tutorial", "Repasa cómo usar la app (1 minuto)", () => setVerTutorial(true), false)}
         </div>
 
         {pendientesSync > 0 && (
@@ -808,7 +817,7 @@ export default function Camionero() {
                         </thead>
                         <tbody>
                           {rep.filas.map(function (f, i) {
-                            var fecha = String(f.fecha || "").slice(0, 16);
+                            var fecha = fechaLocalISO(f.fecha);
                             var nombre = f.nombre || "-";
                             var idEst = f.idEstudiante || f.matricula || "-";
                             var ruta = f.ruta || "-";
@@ -848,7 +857,7 @@ export default function Camionero() {
                         ],
                         filas: rep.filas.map(function (f) {
                           return Object.assign({}, f, {
-                            fecha: String(f.fecha || "").slice(0, 16),
+                            fecha: fechaLocalISO(f.fecha),
                             unidad: f.unidad || "-",
                           });
                         }),

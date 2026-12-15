@@ -1,7 +1,7 @@
 {
   "name": "beca-transporte-server",
   "version": "1.0.0",
-  "description": "API Sistema Digital Beca de Transporte Estudiantil \u2014 Calvillo",
+  "description": "API Sistema Digital Beca de Transporte Estudiantil — Calvillo",
   "main": "src/index.js",
   "engines": {
     "node": "20.x"
@@ -9,7 +9,11 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "seed": "node src/seed.js"
+    "seed": "node src/seed.js",
+    "test": "node --test --test-reporter=spec tests/api.test.js tests/dic2026.test.js tests/correo.test.js tests/reset.test.js",
+    "backup": "node scripts/backup.js",
+    "tarifas": "node scripts/tarifas-revisar.js",
+    "reset-fabrica": "node scripts/reset-fabrica.js"
   },
   "keywords": [],
   "author": "",
@@ -22,9 +26,11 @@
     "express": "^5.2.1",
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
+    "nodemailer": "^10.5.0",
     "resend": "^6.20.0"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "nodemon": "^3.1.14",
+    "smtp-server": "^3.21.6"
   }
 }

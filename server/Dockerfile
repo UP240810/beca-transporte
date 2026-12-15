@@ -18,4 +18,4 @@ ENV PORT=4000
 
 EXPOSE 4000
 
-CMD ["sh", "-c", "node src/seed.js && node src/index.js"]
+CMD ["node", "src/index.js"]

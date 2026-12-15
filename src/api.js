@@ -1,4 +1,13 @@
+import { hoyLocalISO } from "./utils";
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
+
+// Si el servidor dice 401 con un token (sesión vencida, cuenta dada de baja o desactivada),
+// se avisa a los contextos de sesión para que cierren la sesión en vez de seguir mostrando errores.
+function avisarSiSesionVencio(status, token) {
+  if (status === 401 && token) {
+    window.dispatchEvent(new CustomEvent("sesion-expirada", { detail: { token } }));
+  }
+}
 
 async function request(path, { method = "GET", body, token } = {}) {
   const headers = { "Content-Type": "application/json" };
@@ -23,6 +32,7 @@ async function request(path, { method = "GET", body, token } = {}) {
   }
 
   if (!res.ok) {
+    avisarSiSesionVencio(res.status, token);
     throw new Error((data && data.error) || `Error del servidor (${res.status}).`);
   }
   return data;
@@ -38,6 +48,7 @@ async function descargarArchivo(path, token, nombreArchivo) {
   if (!res.ok) {
     let data = null;
     try { data = await res.json(); } catch {}
+    avisarSiSesionVencio(res.status, token);
     throw new Error((data && data.error) || `Error del servidor (${res.status}).`);
   }
   const blob = await res.blob();
@@ -58,13 +69,29 @@ const api = {
     request("/auth/recuperar", { method: "POST", body: { usuario } }),
   restablecerPassword: (token, password) =>
     request("/auth/restablecer", { method: "POST", body: { token, password } }),
+  yo: (token) => request("/auth/yo", { token }),
+  tutorialVisto: (token) => request("/auth/tutorial-visto", { method: "POST", token }),
   staffLogin: (usuario, password, rol) => request("/auth/staff/login", { method: "POST", body: { usuario, password, rol } }),
   listarPersonal: (token) => request("/personal", { token }),
+  cambiarPassword: (actual, nueva, token) => request("/auth/cambiar-password", { method: "POST", body: { actual, nueva }, token }),
+  // Genera contraseña temporal nueva y la manda al correo del alumno (Desarrollo Social)
+  reenviarAcceso: async (matricula, token) => {
+    const r = await request(`/alumnos/${encodeURIComponent(matricula)}/reenviar-acceso`, { method: "POST", token });
+    return {
+      ...r,
+      mensaje: r.correoEnviado
+        ? `Listo: se envió un correo nuevo a ${r.correo}.`
+        : `No se pudo enviar el correo. Dale estos datos en persona → usuario: ${r.usuario} · contraseña temporal: ${r.password}`,
+    };
+  },
   crearPersonal: (datos, token) => request("/personal", { method: "POST", body: datos, token }),
   setPersonalActivo: (id, activo, token) =>
     request(`/personal/${id}/activo`, { method: "PATCH", body: { activo }, token }),
   resetPasswordPersonal: (id, token) =>
     request(`/personal/${id}/reset-password`, { method: "POST", body: {}, token }),
+
+  // Tarifas de referencia de los camiones (solo Desarrollo Social / Recaudación)
+  tarifas: (token) => request("/tarifas", { token }),
 
   // Rutas
   rutas: () => request("/rutas"),
@@ -79,7 +106,7 @@ const api = {
   solicitudes: (estado, token) => request(`/solicitudes?estado=${encodeURIComponent(estado)}`, { token }),
   solicitudDetalle: (folio, token) =>
     request(`/solicitudes/${encodeURIComponent(folio)}`, { token }),
-  // aprobar ahora recibe rutasAsignadas: [{ rutaId }] | [{ nombre, costo_por_viaje?, descuento_pct? }]
+  // aprobar recibe rutasAsignadas: [{ rutaId | nombre, costo_por_viaje (obligatorio), descuento_pct?, tarifa_sugerida? }]
   aprobarSolicitud: (folio, rutasAsignadas, token) =>
     request(`/solicitudes/${encodeURIComponent(folio)}/aprobar`, {
       method: "POST",
@@ -134,9 +161,9 @@ const api = {
     request(`/alumnos/${encodeURIComponent(matricula)}/baja`, { method: "POST", token }),
   reactivarAlumno: (matricula, token) =>
     request(`/alumnos/${encodeURIComponent(matricula)}/reactivar`, { method: "POST", token }),
-  exportarAlumnos: (token) => descargarArchivo("/alumnos/exportar", token, `alumnos_${new Date().toISOString().slice(0, 10)}.csv`),
+  exportarAlumnos: (token) => descargarArchivo("/alumnos/exportar", token, `alumnos_${hoyLocalISO()}.csv`),
   exportarBeneficiarios: (token) =>
-    descargarArchivo("/alumnos/exportar-beneficiarios", token, `registro_beneficiarios_${new Date().toISOString().slice(0, 10)}.csv`),
+    descargarArchivo("/alumnos/exportar-beneficiarios", token, `registro_beneficiarios_${hoyLocalISO()}.csv`),
   exportarCortesBoletos: (desde, hasta, token) =>
     descargarArchivo(`/recargas/cortes?desde=${desde}&hasta=${hasta}`, token, `cortes_boletos_${desde}_a_${hasta}.csv`),
   exportarRecargas: (desde, hasta, token) =>
@@ -184,6 +211,13 @@ const api = {
     descargarArchivo(`/contabilidad/recargas.csv?desde=${desde}&hasta=${hasta}`, token, `contabilidad_recargas_${desde}_a_${hasta}.csv`),
   exportarContabilidadViajes: (desde, hasta, token) =>
     descargarArchivo(`/contabilidad/viajes.csv?desde=${desde}&hasta=${hasta}`, token, `contabilidad_viajes_${desde}_a_${hasta}.csv`),
+
+  // Periodo de inscripción (público) y su configuración (Desarrollo Social)
+  configPublica: () => request("/config/publica"),
+  guardarInscripciones: (abre, cierra, token) => request("/config/inscripciones", { method: "PUT", body: { abre: abre || null, cierra: cierra || null }, token }),
+  // ¿Están saliendo los correos? (Desarrollo Social y Recaudación)
+  correoEstado: (token) => request("/personal/correo-estado", { token }),
+  correoPrueba: (para, token) => request("/personal/correo-prueba", { method: "POST", body: { para }, token }),
 };
 
 export default api;

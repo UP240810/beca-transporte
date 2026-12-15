@@ -5,10 +5,16 @@ import { SesionProvider } from "./context/SesionContext";
 import { StaffSesionProvider } from "./context/StaffSesionContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 import ConsentModal from "./components/ConsentModal";
+import VideoInstalar from "./components/VideoInstalar";
+import BienvenidaVideo from "./components/BienvenidaVideo";
 import PageLoader from "./components/PageLoader";
 
 import Landing from "./pages/Landing";
 import Acceso from "./pages/Acceso";
+import AccesoRedirect from "./components/AccesoRedirect";
+import ComoAplicar from "./pages/ComoAplicar";
+import MiCuenta from "./pages/MiCuenta";
+import { STAFF_BASE, staffSlug } from "./staffPaths";
 import Solicitud from "./pages/Solicitud";
 import StaffLogin from "./pages/StaffLogin";
 import AdminSolicitudes from "./pages/AdminSolicitudes";
@@ -38,124 +44,49 @@ export default function App() {
       <StaffSesionProvider>
         <BrowserRouter>
           <PageLoader />
+          <BienvenidaVideo />
           <ConsentModal />
+          <VideoInstalar />
           <ErrorBoundary>
           <Routes>
+            {/* ---------- Público: estudiantes y dudas ---------- */}
             <Route path="/" element={<Landing />} />
-            <Route path="/acceso" element={<Acceso />} />
+            <Route path="/solicitud" element={<Solicitud />} />
+            <Route path="/como-aplicar" element={<ComoAplicar />} />
+            <Route path="/ayuda" element={<FAQ />} />
+            <Route path="/faq" element={<FAQ />} />
+            <Route path="/alumno/login" element={<AlumnoLogin />} />
+            <Route path="/alumno" element={<AlumnoDashboard />} />
             <Route path="/recuperar" element={<RecuperarPassword />} />
             <Route path="/restablecer" element={<RestablecerPassword />} />
-            <Route path="/solicitud" element={<Solicitud />} />
-            <Route path="/ayuda" element={<FAQ />} />
-            <Route path="/personal" element={<ProtectedRoute roles={["recaudacion","ventanilla","camionero","desarrollo_social","admin_transportistas"]}><AdminPersonal /></ProtectedRoute>} />
-            <Route path="/faq" element={<FAQ />} />
             <Route path="/terminos" element={<Terminos />} />
             <Route path="/privacidad" element={<Privacidad />} />
             <Route path="/cookies" element={<Cookies />} />
             <Route path="/400" element={<BadRequest />} />
+            {/* /acceso ya no lista logins: lleva al login de estudiantes (o, en un dispositivo del personal, a su login) */}
+            <Route path="/acceso" element={<AccesoRedirect />} />
 
-            {/* Alumno */}
-            <Route path="/alumno/login" element={<AlumnoLogin />} />
-            <Route path="/alumno" element={<AlumnoDashboard />} />
+            {/* ---------- Personal municipal: logins SOLO en la ruta secreta ---------- */}
+            <Route path={`/${STAFF_BASE}`} element={<Acceso />} />
+            {["desarrollo_social", "ventanilla", "recaudacion", "camionero", "admin_transportistas"].map((rol) => (
+              <Route key={rol} path={`/${STAFF_BASE}/${staffSlug(rol)}`} element={<StaffLogin rol={rol} />} />
+            ))}
 
-            {/* Recaudación */}
-            <Route path="/admin/login" element={<StaffLogin rol="desarrollo_social" />} />
-            <Route path="/desarrollo/login" element={<StaffLogin rol="desarrollo_social" />} />
-            <Route path="/recaudacion/login" element={<StaffLogin rol="recaudacion" />} />
-            <Route
-              path="/admin"
-              element={
-                <ProtectedRoute rol="desarrollo_social" loginPath="/admin/login">
-                  <AdminSolicitudes />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin/solicitudes"
-              element={
-                <ProtectedRoute rol="desarrollo_social" loginPath="/admin/login">
-                  <AdminSolicitudes />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin/rutas"
-              element={
-                <ProtectedRoute roles={["desarrollo_social", "recaudacion"]} loginPath="/admin/login">
-                  <AdminRutas />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin/alumnos"
-              element={
-                <ProtectedRoute roles={["desarrollo_social", "recaudacion"]} loginPath="/acceso">
-                  <AdminAlumnos />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin/bugs"
-              element={
-                <ProtectedRoute roles={["desarrollo_social", "recaudacion"]} loginPath="/acceso">
-                  <AdminBugs />
-                </ProtectedRoute>
-              }
-            />
+            {/* ---------- Pantallas del personal (sin sesión se ven como 404) ---------- */}
+            <Route path="/personal" element={<ProtectedRoute roles={["recaudacion", "ventanilla", "camionero", "desarrollo_social", "admin_transportistas"]}><AdminPersonal /></ProtectedRoute>} />
+            <Route path="/cuenta" element={<ProtectedRoute roles={["recaudacion", "ventanilla", "camionero", "desarrollo_social", "admin_transportistas"]}><MiCuenta /></ProtectedRoute>} />
+            <Route path="/admin" element={<ProtectedRoute rol="desarrollo_social"><AdminSolicitudes /></ProtectedRoute>} />
+            <Route path="/admin/solicitudes" element={<ProtectedRoute rol="desarrollo_social"><AdminSolicitudes /></ProtectedRoute>} />
+            <Route path="/admin/rutas" element={<ProtectedRoute roles={["desarrollo_social", "recaudacion"]}><AdminRutas /></ProtectedRoute>} />
+            <Route path="/admin/alumnos" element={<ProtectedRoute roles={["desarrollo_social", "recaudacion"]}><AdminAlumnos /></ProtectedRoute>} />
+            <Route path="/admin/bugs" element={<ProtectedRoute roles={["desarrollo_social", "recaudacion"]}><AdminBugs /></ProtectedRoute>} />
+            <Route path="/recaudacion" element={<ProtectedRoute rol="recaudacion"><Recaudacion /></ProtectedRoute>} />
+            <Route path="/contabilidad" element={<ProtectedRoute rol="recaudacion"><Recaudacion /></ProtectedRoute>} />
+            <Route path="/transportistas" element={<ProtectedRoute rol="admin_transportistas"><Transportistas /></ProtectedRoute>} />
+            <Route path="/recarga" element={<ProtectedRoute rol="ventanilla"><Recarga /></ProtectedRoute>} />
+            <Route path="/camionero" element={<ProtectedRoute rol="camionero"><Camionero /></ProtectedRoute>} />
 
-            {/* Recaudación (reportes que antes veía contabilidad) */}
-            <Route path="/recaudacion/login" element={<StaffLogin rol="recaudacion" />} />
-            <Route
-              path="/recaudacion"
-              element={
-                <ProtectedRoute rol="recaudacion" loginPath="/recaudacion/login">
-                  <Recaudacion />
-                </ProtectedRoute>
-              }
-            />
-            <Route path="/contabilidad/login" element={<StaffLogin rol="recaudacion" />} />
-            <Route
-              path="/contabilidad"
-              element={
-                <ProtectedRoute rol="recaudacion" loginPath="/recaudacion/login">
-                  <Recaudacion />
-                </ProtectedRoute>
-              }
-            />
-            {/* Admin transportistas */}
-            <Route path="/transportistas/login" element={<StaffLogin rol="admin_transportistas" />} />
-            <Route
-              path="/transportistas"
-              element={
-                <ProtectedRoute rol="admin_transportistas" loginPath="/transportistas/login">
-                  <Transportistas />
-                </ProtectedRoute>
-              }
-            />
-
-            {/* Ventanilla de recargas */}
-            <Route path="/recarga/login" element={<StaffLogin rol="ventanilla" />} />
-            <Route
-              path="/recarga"
-              element={
-                <ProtectedRoute rol="ventanilla" loginPath="/recarga/login">
-                  <Recarga />
-                </ProtectedRoute>
-              }
-            />
-
-            {/* Operador / camionero */}
-            <Route path="/camionero/login" element={<StaffLogin rol="camionero" />} />
-            <Route
-              path="/camionero"
-              element={
-                <ProtectedRoute rol="camionero" loginPath="/camionero/login">
-                  <Camionero />
-                </ProtectedRoute>
-              }
-            />
-
-            {/* 404 */}
+            {/* 404 (también para los antiguos /admin/login, /recarga/login, /camionero/login…) */}
             <Route path="*" element={<NotFound />} />
           </Routes>
           </ErrorBoundary>

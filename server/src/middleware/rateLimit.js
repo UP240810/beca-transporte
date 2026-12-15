@@ -48,7 +48,9 @@ function segmento(valor, fallback = "-") {
  * - Si dims.ip === true, se toma de req
  * - Si dims.usuario === true, se toma de req.body.usuario (solo login)
  */
-function construirClave(nombre, req, dims = { ip: true }) {
+function construirClave(nombre, req, dimsCfg = { ip: true }) {
+  // dims también puede ser una función (req) => dims, para claves que dependen de la sesión
+  const dims = typeof dimsCfg === "function" ? dimsCfg(req) : dimsCfg;
   const partes = [KEY_PREFIX, KEY_VERSION, nombre];
 
   if (dims.ip) {
@@ -63,7 +65,7 @@ function construirClave(nombre, req, dims = { ip: true }) {
     const rawUser =
       dims.usuario === true
         ? req.body?.usuario || req.body?.email || ""
-        : dims.usuario;
+        : typeof dims.usuario === "function" ? dims.usuario(req) : dims.usuario;
     partes.push(segmento(rawUser, "-"));
   }
 
@@ -188,23 +190,57 @@ const loginLimiter = crearRateLimiter({
   mensaje: "Demasiados intentos de inicio de sesión. Espera 15 minutos o revisa tu usuario y contraseña.",
 });
 
-// Formulario público: solo IP
-const solicitudLimiter = crearRateLimiter({
+// Formulario público. Antes: 5 por hora POR IP — en una escuela (todos con la misma IP del WiFi)
+// el sexto estudiante quedaba bloqueado una hora. Ahora: 5 por hora por matrícula y 120 por hora por IP.
+const solicitudPorMatricula = crearRateLimiter({
   nombre: "solicitud",
-  dims: { ip: true },
+  dims: { ip: true, usuario: (req) => String(req.body?.matricula || "-") },
   ventanaMs: 60 * 60 * 1000,
   max: 5,
   mensaje: "Has enviado demasiadas solicitudes en poco tiempo. Espera un momento e inténtalo de nuevo.",
 });
+const solicitudPorIp = crearRateLimiter({
+  nombre: "solicitud-ip",
+  dims: { ip: true },
+  ventanaMs: 60 * 60 * 1000,
+  max: 120,
+  mensaje: "Se enviaron demasiadas solicitudes desde esta red. Espera un momento e inténtalo de nuevo.",
+});
+const solicitudLimiter = (req, res, next) => solicitudPorIp(req, res, (err) => (err ? next(err) : solicitudPorMatricula(req, res, next)));
 
-// API general: solo IP (antes mezclaba usuario del body y contaminaba la clave)
-const apiLimiter = crearRateLimiter({
+// API general. Con sesión se cuenta POR CUENTA (antes era por IP: un estudiante con su pase abierto
+// —consulta cada pocos segundos si ya se usó— agotaba el límite, y una escuela entera comparte IP).
+const jwt = require("jsonwebtoken");
+function cuentaDeSesion(req) {
+  const h = req.headers.authorization || "";
+  if (!h.startsWith("Bearer ")) return null;
+  try {
+    const { JWT_SECRET } = require("../config");
+    const p = jwt.verify(h.slice(7), JWT_SECRET);
+    return p && p.id != null ? `u${p.id}` : null;
+  } catch {
+    return null;
+  }
+}
+const apiConSesion = crearRateLimiter({
+  nombre: "api-cuenta",
+  dims: (req) => ({ usuario: req._cuentaRl }),
+  ventanaMs: 15 * 60 * 1000,
+  max: 1500,
+  mensaje: "Demasiadas peticiones. Espera un momento e inténtalo de nuevo.",
+});
+const apiSinSesion = crearRateLimiter({
   nombre: "api",
   dims: { ip: true },
   ventanaMs: 15 * 60 * 1000,
-  max: 300,
+  max: 900,
   mensaje: "Demasiadas peticiones. Espera un momento e inténtalo de nuevo.",
 });
+function apiLimiter(req, res, next) {
+  const cuenta = cuentaDeSesion(req);
+  if (cuenta) { req._cuentaRl = cuenta; return apiConSesion(req, res, next); }
+  return apiSinSesion(req, res, next);
+}
 
 module.exports = {
   crearRateLimiter,

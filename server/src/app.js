@@ -5,6 +5,7 @@ const { loginLimiter, apiLimiter } = require("./middleware/rateLimit");
 
 const authRoutes = require("./routes/auth");
 const rutasRoutes = require("./routes/rutas");
+const tarifasRoutes = require("./routes/tarifas");
 const solicitudesRoutes = require("./routes/solicitudes");
 const alumnoRoutes = require("./routes/alumno");
 const alumnosRoutes = require("./routes/alumnos");
@@ -15,6 +16,7 @@ const bugsRoutes = require("./routes/bugs");
 const personalRoutes = require("./routes/personal");
 const contabilidadRoutes = require("./routes/contabilidad");
 const { router: recorridosRoutes } = require("./routes/recorridos");
+const { router: configRoutes } = require("./routes/config");
 
 const app = express();
 
@@ -71,6 +73,7 @@ app.use("/api/auth/staff/login", loginLimiter);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/rutas", rutasRoutes);
+app.use("/api/tarifas", tarifasRoutes);
 app.use("/api/solicitudes", solicitudesRoutes);
 app.use("/api/alumno", alumnoRoutes);
 app.use("/api/alumnos", alumnosRoutes);
@@ -81,10 +84,18 @@ app.use("/api/bugs", bugsRoutes);
 app.use("/api/personal", personalRoutes);
 app.use("/api/contabilidad", contabilidadRoutes);
 app.use("/api/recorridos", recorridosRoutes);
+app.use("/api/config", configRoutes);
 
 app.use((err, req, res, next) => {
   if (err && String(err.message || "").includes("CORS")) {
     return res.status(403).json({ error: "Origen no permitido." });
+  }
+  // Errores del cliente que antes caían como 500: cuerpo demasiado grande o JSON mal formado.
+  if (err && err.type === "entity.too.large") {
+    return res.status(413).json({ error: "Los archivos son demasiado pesados. Reduce el tamaño de los PDF o de la foto." });
+  }
+  if (err && err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "La solicitud llegó dañada. Intenta de nuevo." });
   }
   console.error(err);
   res.status(500).json({ error: "Error interno del servidor." });

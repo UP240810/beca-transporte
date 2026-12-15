@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useState, useEffect } from "react";
 import api from "../api";
 
 const StaffSesionContext = createContext(null);
@@ -33,6 +33,12 @@ export function StaffSesionProvider({ children }) {
     return sesion;
   }
 
+  function actualizarToken(token) {
+    if (!token) return;
+    localStorage.setItem("staff_token", token);
+    setStaff((s) => (s ? { ...s, token } : s));
+  }
+
   function logout() {
     localStorage.removeItem("staff_token");
     localStorage.removeItem("staff_rol");
@@ -42,7 +48,16 @@ export function StaffSesionProvider({ children }) {
     setStaff(null);
   }
 
-  return <StaffSesionContext.Provider value={{ staff, login, logout }}>{children}</StaffSesionContext.Provider>;
+  // Si el servidor responde 401 con nuestro token (venció o la cuenta se desactivó), se cierra la sesión.
+  useEffect(() => {
+    const alExpirar = (e) => {
+      if (e.detail?.token && e.detail.token === localStorage.getItem("staff_token")) logout();
+    };
+    window.addEventListener("sesion-expirada", alExpirar);
+    return () => window.removeEventListener("sesion-expirada", alExpirar);
+  }, []);
+
+  return <StaffSesionContext.Provider value={{ staff, login, logout, actualizarToken }}>{children}</StaffSesionContext.Provider>;
 }
 
 export function useStaffSesion() {

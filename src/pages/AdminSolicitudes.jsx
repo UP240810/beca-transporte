@@ -40,18 +40,68 @@ const inputStyle = {
   boxSizing: "border-box", background: "#fff",
 };
 
+const COBRO_ESTUDIANTE = 0.4; // el estudiante paga el 40% del boleto (mínimo $1), igual que en el servidor
+const cobroEstudiante = (costo) => Math.max(1, Math.round((Number(costo) || 0) * COBRO_ESTUDIANTE));
+
+const slotVacio = () => ({
+  modo: "tarifa", rutaId: "", nombreNuevo: "", codigoNuevo: "", costo: "", descuento: "50",
+  tablaId: "", origen: "", destino: "", tarifaSugerida: null,
+});
+
+/** Tarifa publicada en las cajas para origen → destino dentro de una tabla (fila = origen). */
+function buscarTarifaLocal(tablas, tablaId, origen, destino) {
+  const t = tablas.find((x) => x.id === tablaId);
+  if (!t || !origen || !destino || origen === destino) return null;
+  const i = t.comunidades.indexOf(origen);
+  const j = t.comunidades.indexOf(destino);
+  if (i < 0 || j < 0) return null;
+  return { tarifa: t.matriz[i][j], inversa: t.matriz[j][i] };
+}
+
+const labelStyle = { fontSize: 10.5, fontWeight: 600, color: C.navy, display: "block", marginBottom: 4 };
+
 /**
- * Panel para asignar 1–2 rutas oficiales al aprobar.
- * Cada slot puede ser: ruta del catálogo, o "nueva" con nombre + costo.
+ * Panel para asignar las rutas al aprobar.
+ * - maxRutas = trayectos que pidió el estudiante (1, o 2 para A→B y B→C).
+ * - Cada ruta: por tarifa (tablas de las cajas), del catálogo o alta manual.
+ * - La tarifa publicada es solo una SUGERENCIA: Desarrollo Social confirma el precio de cada ruta
+ *   y da su visto bueno al final.
  */
-function AsignarRutas({ trayectos, rutasCatalogo, asignaciones, setAsignaciones }) {
+function AsignarRutas({ trayectos, maxRutas, tablas, rutasCatalogo, asignaciones, setAsignaciones, vistoBueno, setVistoBueno }) {
   function setSlot(i, patch) {
     setAsignaciones((prev) => prev.map((a, idx) => (idx === i ? { ...a, ...patch } : a)));
   }
 
+  function aplicarTarifa(sl) {
+    const tablaId = sl.tablaId || tablas[0]?.id || "";
+    const info = buscarTarifaLocal(tablas, tablaId, sl.origen, sl.destino);
+    return {
+      ...sl,
+      tablaId,
+      nombreNuevo: sl.origen && sl.destino ? `${sl.origen} → ${sl.destino}` : "",
+      tarifaSugerida: info ? info.tarifa : null,
+      costo: info ? (info.tarifa != null ? String(info.tarifa) : "") : sl.costo,
+    };
+  }
+
+  function cambiarTarifa(i, campo, valor) {
+    setAsignaciones((prev) => {
+      const next = prev.map((a, idx) => {
+        if (idx !== i) return a;
+        const base = campo === "tablaId" ? { ...a, tablaId: valor, origen: "", destino: "" } : { ...a, [campo]: valor };
+        return aplicarTarifa(base);
+      });
+      // Tramo 2: el punto B del primer tramo es el origen del segundo
+      if (i === 0 && campo === "destino" && next[1] && next[1].modo === "tarifa" && !next[1].origen) {
+        next[1] = aplicarTarifa({ ...next[1], tablaId: next[0].tablaId, origen: valor });
+      }
+      return next;
+    });
+  }
+
   function agregarSlot() {
-    if (asignaciones.length >= 2) return;
-    setAsignaciones((prev) => [...prev, { modo: "existente", rutaId: "", nombreNuevo: "", codigoNuevo: "", costo: "15", descuento: "50" }]);
+    if (asignaciones.length >= maxRutas) return;
+    setAsignaciones((prev) => [...prev, slotVacio()]);
   }
 
   function quitarSlot(i) {
@@ -59,11 +109,37 @@ function AsignarRutas({ trayectos, rutasCatalogo, asignaciones, setAsignaciones 
     setAsignaciones((prev) => prev.filter((_, idx) => idx !== i));
   }
 
+  const nombreDe = (sl) => {
+    if (sl.modo === "existente") {
+      const r = rutasCatalogo.find((x) => String(x.id) === String(sl.rutaId));
+      return r ? r.nombre : "";
+    }
+    return (sl.nombreNuevo || "").trim();
+  };
+
+  const botonModo = (i, slot, modo, texto) => (
+    <button
+      type="button"
+      onClick={() => setSlot(i, { modo })}
+      style={{
+        flex: 1, padding: "7px 0", borderRadius: 8, fontSize: 11, fontWeight: 700, cursor: "pointer",
+        border: `1px solid ${slot.modo === modo ? C.busBlue : C.paperDim}`,
+        background: slot.modo === modo ? C.busBlue : "#fff",
+        color: slot.modo === modo ? "#fff" : C.ink,
+      }}
+    >
+      {texto}
+    </button>
+  );
+
   return (
     <div style={{ background: C.paper, border: `1px solid ${C.paperDim}`, borderRadius: 12, padding: 14, marginBottom: 14 }}>
-      <div style={{ fontSize: 11.5, fontWeight: 700, color: C.navy, marginBottom: 6 }}>Asignar ruta(s) oficial(es)</div>
+      <div style={{ fontSize: 11.5, fontWeight: 700, color: C.navy, marginBottom: 6 }}>Asignar ruta(s) y precio</div>
       <p style={{ fontSize: 11, color: "#6b7785", marginTop: 0, marginBottom: 12, lineHeight: 1.45 }}>
-        El estudiante indicó estos trayectos. Elige del catálogo (reutilizable) o da de alta una nueva. Normalmente 1 ruta; máximo 2 si hay trasbordo.
+        {maxRutas === 1
+          ? "El estudiante pidió 1 ruta: solo puedes asignarle una."
+          : "El estudiante pidió 2 rutas: puedes asignarle los dos tramos (de A a B y de B a C), o solo uno."}
+        {" "}Usa la tarifa de las cajas como base y confirma el precio de cada ruta.
       </p>
 
       {trayectos && trayectos.length > 0 && (
@@ -77,128 +153,190 @@ function AsignarRutas({ trayectos, rutasCatalogo, asignaciones, setAsignaciones 
         </div>
       )}
 
-      {asignaciones.map((slot, i) => (
-        <div key={i} style={{ background: "#fff", border: `1px solid ${C.paperDim}`, borderRadius: 10, padding: 12, marginBottom: 10 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, color: C.navy }}>Ruta oficial {i + 1}</span>
-            {asignaciones.length > 1 && (
-              <button type="button" onClick={() => quitarSlot(i)} style={{ background: "none", border: "none", color: C.garnet, fontSize: 11, cursor: "pointer" }}>
-                Quitar
-              </button>
+      {asignaciones.map((slot, i) => {
+        const tablaId = slot.tablaId || tablas[0]?.id || "";
+        const tabla = tablas.find((t) => t.id === tablaId);
+        const info = slot.modo === "tarifa" ? buscarTarifaLocal(tablas, tablaId, slot.origen, slot.destino) : null;
+        const costo = Number(slot.costo);
+        return (
+          <div key={i} style={{ background: "#fff", border: `1px solid ${C.paperDim}`, borderRadius: 10, padding: 12, marginBottom: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <span style={{ fontSize: 11, fontWeight: 700, color: C.navy }}>
+                {maxRutas > 1 ? (i === 0 ? "Tramo 1 · de A a B" : "Tramo 2 · de B a C") : "Ruta oficial"}
+              </span>
+              {asignaciones.length > 1 && (
+                <button type="button" onClick={() => quitarSlot(i)} style={{ background: "none", border: "none", color: C.garnet, fontSize: 11, cursor: "pointer" }}>
+                  Quitar
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+              {botonModo(i, slot, "tarifa", "Por tarifa")}
+              {botonModo(i, slot, "existente", "Del catálogo")}
+              {botonModo(i, slot, "nueva", "Alta manual")}
+            </div>
+
+            {slot.modo === "tarifa" && (
+              <div>
+                {tablas.length === 0 ? (
+                  <div style={{ fontSize: 11.5, color: C.garnet }}>No se pudieron cargar las tarifas. Usa “Del catálogo” o “Alta manual”.</div>
+                ) : (
+                  <>
+                    {tablas.length > 1 && (
+                      <>
+                        <label style={labelStyle}>Tabla de tarifas</label>
+                        <select value={tablaId} onChange={(e) => cambiarTarifa(i, "tablaId", e.target.value)} style={{ ...inputStyle, appearance: "none", marginBottom: 8 }}>
+                          {tablas.map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+                        </select>
+                      </>
+                    )}
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <div style={{ flex: 1 }}>
+                        <label style={labelStyle}>{maxRutas > 1 ? (i === 0 ? "Punto A (origen)" : "Punto B (origen)") : "Origen"}</label>
+                        <select value={slot.origen} onChange={(e) => cambiarTarifa(i, "origen", e.target.value)} style={{ ...inputStyle, appearance: "none" }}>
+                          <option value="">Elige…</option>
+                          {(tabla?.comunidades || []).map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <label style={labelStyle}>{maxRutas > 1 ? (i === 0 ? "Punto B (destino)" : "Punto C (destino)") : "Destino"}</label>
+                        <select value={slot.destino} onChange={(e) => cambiarTarifa(i, "destino", e.target.value)} style={{ ...inputStyle, appearance: "none" }}>
+                          <option value="">Elige…</option>
+                          {(tabla?.comunidades || []).filter((c) => c !== slot.origen).map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </div>
+                    </div>
+                    {info && info.tarifa != null && (
+                      <div style={{ fontSize: 11.5, color: "#1f7a4d", marginTop: 8, fontWeight: 600 }}>
+                        Tarifa publicada: ${info.tarifa}
+                        {info.inversa != null && info.inversa !== info.tarifa && (
+                          <span style={{ color: "#8a6d1f", fontWeight: 500 }}> · en sentido contrario la hoja dice ${info.inversa}</span>
+                        )}
+                      </div>
+                    )}
+                    {info && info.tarifa == null && (
+                      <div style={{ fontSize: 11.5, color: "#8a6d1f", marginTop: 8 }}>
+                        La hoja no trae tarifa directa para este tramo (aparece “=”). Captura el precio que corresponda.
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             )}
-          </div>
 
-          <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-            <button
-              type="button"
-              onClick={() => setSlot(i, { modo: "existente" })}
-              style={{
-                flex: 1, padding: "7px 0", borderRadius: 8, fontSize: 11, fontWeight: 700, cursor: "pointer",
-                border: `1px solid ${slot.modo === "existente" ? C.busBlue : C.paperDim}`,
-                background: slot.modo === "existente" ? C.busBlue : "#fff",
-                color: slot.modo === "existente" ? "#fff" : C.ink,
-              }}
-            >
-              Del catálogo
-            </button>
-            <button
-              type="button"
-              onClick={() => setSlot(i, { modo: "nueva" })}
-              style={{
-                flex: 1, padding: "7px 0", borderRadius: 8, fontSize: 11, fontWeight: 700, cursor: "pointer",
-                border: `1px solid ${slot.modo === "nueva" ? C.busBlue : C.paperDim}`,
-                background: slot.modo === "nueva" ? C.busBlue : "#fff",
-                color: slot.modo === "nueva" ? "#fff" : C.ink,
-              }}
-            >
-              Dar de alta nueva
-            </button>
-          </div>
+            {slot.modo === "existente" && (
+              <select
+                value={slot.rutaId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const r = rutasCatalogo.find((x) => String(x.id) === String(id));
+                  const costoRuta = r && Number(r.costo_por_viaje) > 0 ? Number(r.costo_por_viaje) : null;
+                  setSlot(i, {
+                    rutaId: id,
+                    tarifaSugerida: null,
+                    // Si el catálogo trae $0 no se inventa un precio: Desarrollo Social lo captura
+                    costo: costoRuta != null ? String(costoRuta) : slot.costo,
+                    descuento: r ? String(r.descuento_pct ?? 60) : slot.descuento,
+                  });
+                }}
+                style={{ ...inputStyle, appearance: "none" }}
+              >
+                <option value="">Selecciona una ruta…</option>
+                {rutasCatalogo.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.codigo ? `${r.codigo} · ` : ""}{r.nombre} · ${r.costo_por_viaje}/viaje · -{r.descuento_pct}%
+                  </option>
+                ))}
+              </select>
+            )}
 
-          {slot.modo === "existente" ? (
-            <select
-              value={slot.rutaId}
-              onChange={(e) => {
-                const id = e.target.value;
-                const r = rutasCatalogo.find((x) => String(x.id) === String(id));
-                const costoRuta = r && Number(r.costo_por_viaje) > 0 ? Number(r.costo_por_viaje) : null;
-                setSlot(i, {
-                  rutaId: id,
-                  // Si el catálogo trae $0, no pises lo que el usuario ya escribió
-                  costo: costoRuta != null ? String(costoRuta) : (slot.costo && Number(slot.costo) > 0 ? slot.costo : "15"),
-                  descuento: r ? String(r.descuento_pct ?? 60) : slot.descuento,
-                });
-              }}
-              style={{ ...inputStyle, appearance: "none" }}
-            >
-              <option value="">Selecciona una ruta…</option>
-              {rutasCatalogo.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.codigo ? `${r.codigo} · ` : ""}{r.nombre} · ${r.costo_por_viaje}/viaje · -{r.descuento_pct}%
-                </option>
-              ))}
-            </select>
-          ) : (
-            <div>
-              <label style={{ fontSize: 10.5, fontWeight: 600, color: C.navy, display: "block", marginBottom: 4 }}>Nombre oficial de la ruta</label>
-              <input
-                style={inputStyle}
-                value={slot.nombreNuevo}
-                onChange={(e) => setSlot(i, { nombreNuevo: e.target.value })}
-                placeholder="Ej. Calvillo Centro → Los Patos"
-              />
-              <label style={{ fontSize: 10.5, fontWeight: 600, color: C.navy, display: "block", marginBottom: 4, marginTop: 8 }}>Código (opcional)</label>
-              <input
-                style={inputStyle}
-                value={slot.codigoNuevo || ""}
-                onChange={(e) => setSlot(i, { codigoNuevo: e.target.value })}
-                placeholder="Ej. R001"
-              />
-            </div>
-          )}
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            <div style={{ flex: 1 }}>
-              <label style={{ fontSize: 10.5, fontWeight: 600, color: C.navy, display: "block", marginBottom: 4 }}>Precio por viaje ($) *</label>
-              <input
-                style={inputStyle}
-                type="number"
-                min="1"
-                value={slot.costo}
-                onChange={(e) => setSlot(i, { costo: e.target.value })}
-                placeholder="Obligatorio"
-              />
-            </div>
-            <div style={{ flex: 1 }}>
-              <label style={{ fontSize: 10.5, fontWeight: 600, color: C.navy, display: "block", marginBottom: 4 }}>Descuento (%)</label>
-              <input
-                style={inputStyle}
-                type="number"
-                min="0"
-                max="100"
-                value={slot.descuento}
-                onChange={(e) => setSlot(i, { descuento: e.target.value })}
-              />
-            </div>
-          </div>
-          <p style={{ fontSize: 10, color: "#8993A1", margin: "6px 0 0" }}>
-            El precio se guarda en la ruta al aprobar (ventanilla lo usa para calcular recargas).
-          </p>
-        </div>
-      ))}
+            {slot.modo === "nueva" && (
+              <div>
+                <label style={labelStyle}>Nombre oficial de la ruta</label>
+                <input
+                  style={inputStyle}
+                  value={slot.nombreNuevo}
+                  onChange={(e) => setSlot(i, { nombreNuevo: e.target.value, tarifaSugerida: null })}
+                  placeholder="Ej. Calvillo Centro → Los Patos"
+                />
+                <label style={{ ...labelStyle, marginTop: 8 }}>Código (opcional)</label>
+                <input
+                  style={inputStyle}
+                  value={slot.codigoNuevo || ""}
+                  onChange={(e) => setSlot(i, { codigoNuevo: e.target.value })}
+                  placeholder="Ej. R001"
+                />
+              </div>
+            )}
 
-      {asignaciones.length < 2 && (
+            <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+              <div style={{ flex: 1 }}>
+                <label style={labelStyle}>Precio por viaje ($) *</label>
+                <input
+                  style={inputStyle}
+                  type="number"
+                  min="1"
+                  value={slot.costo}
+                  onChange={(e) => setSlot(i, { costo: e.target.value })}
+                  placeholder="Obligatorio"
+                />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label style={labelStyle}>Descuento (%)</label>
+                <input
+                  style={inputStyle}
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={slot.descuento}
+                  onChange={(e) => setSlot(i, { descuento: e.target.value })}
+                />
+              </div>
+            </div>
+            {slot.tarifaSugerida != null && Number.isFinite(costo) && costo > 0 && costo !== slot.tarifaSugerida && (
+              <p style={{ fontSize: 11, color: "#8a6d1f", margin: "6px 0 0" }}>
+                Distinto a la tarifa publicada (${slot.tarifaSugerida}). Quedará registrado.
+              </p>
+            )}
+            <p style={{ fontSize: 10, color: "#8993A1", margin: "6px 0 0" }}>
+              El precio se guarda en la ruta: si ya existía con otro precio, cambia para todos sus estudiantes.
+            </p>
+          </div>
+        );
+      })}
+
+      {asignaciones.length < maxRutas && (
         <button
           type="button"
           onClick={agregarSlot}
           style={{
             display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
             width: "100%", padding: "8px 0", borderRadius: 9, border: `1px dashed ${C.busBlue}`,
-            background: "none", color: C.busBlue, fontSize: 11.5, fontWeight: 600, cursor: "pointer",
+            background: "none", color: C.busBlue, fontSize: 11.5, fontWeight: 600, cursor: "pointer", marginBottom: 10,
           }}
         >
-          <Plus size={14} /> Agregar segunda ruta (trasbordo)
+          <Plus size={14} /> Agregar el segundo tramo (de B a C)
         </button>
       )}
+
+      <div style={{ background: "#FFF8E7", border: `1px solid ${C.gold}`, borderRadius: 10, padding: 12 }}>
+        <div style={{ fontSize: 11.5, fontWeight: 700, color: C.navy, marginBottom: 6 }}>Resumen para tu visto bueno</div>
+        {asignaciones.map((sl, i) => {
+          const c = Number(sl.costo);
+          const ok = Number.isFinite(c) && c > 0;
+          return (
+            <div key={i} style={{ fontSize: 12, color: C.ink, marginBottom: 4, lineHeight: 1.4 }}>
+              <strong>{maxRutas > 1 ? `Tramo ${i + 1}` : "Ruta"}:</strong> {nombreDe(sl) || "—"} ·{" "}
+              {ok ? <>boleto ${c} · <strong>el estudiante paga ${cobroEstudiante(c)} por viaje</strong> (40%)</> : "falta el precio"}
+            </div>
+          );
+        })}
+        <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: C.navy, fontWeight: 600, marginTop: 8, cursor: "pointer" }}>
+          <input type="checkbox" checked={vistoBueno} onChange={(e) => setVistoBueno(e.target.checked)} style={{ marginTop: 2 }} />
+          Doy mi visto bueno a las rutas y a los precios de este resumen.
+        </label>
+      </div>
     </div>
   );
 }
@@ -207,36 +345,26 @@ function construirRutasAsignadas(asignaciones) {
   return asignaciones.map((slot) => {
     const costo = Number(slot.costo);
     const descuento = Number(slot.descuento);
-    if (slot.modo === "existente") {
-      return {
-        rutaId: Number(slot.rutaId),
-        costo_por_viaje: Number.isFinite(costo) && costo > 0 ? costo : undefined,
-        descuento_pct: Number.isFinite(descuento) && descuento >= 0 ? descuento : undefined,
-      };
-    }
-    return {
-      nombre: (slot.nombreNuevo || "").trim(),
-      codigo: (slot.codigoNuevo || "").trim() || undefined,
-      costo_por_viaje: Number.isFinite(costo) && costo > 0 ? costo : 15,
-      descuento_pct: Number.isFinite(descuento) && descuento >= 0 ? descuento : 50,
+    const comunes = {
+      costo_por_viaje: costo,
+      descuento_pct: Number.isFinite(descuento) && descuento >= 0 ? descuento : undefined,
+      tarifa_sugerida: slot.tarifaSugerida != null ? slot.tarifaSugerida : undefined,
     };
+    if (slot.modo === "existente") return { rutaId: Number(slot.rutaId), ...comunes };
+    return { nombre: (slot.nombreNuevo || "").trim(), codigo: (slot.codigoNuevo || "").trim() || undefined, ...comunes };
   });
 }
 
-function validarAsignaciones(asignaciones) {
+function validarAsignaciones(asignaciones, vistoBueno) {
   for (let i = 0; i < asignaciones.length; i++) {
     const s = asignaciones[i];
-    if (s.modo === "existente" && !s.rutaId) {
-      return `Elige una ruta del catálogo para la ruta oficial ${i + 1}.`;
-    }
-    if (s.modo === "nueva" && !(s.nombreNuevo || "").trim()) {
-      return `Escribe el nombre de la ruta nueva (slot ${i + 1}).`;
-    }
+    if (s.modo === "existente" && !s.rutaId) return `Elige una ruta del catálogo para la ruta ${i + 1}.`;
+    if (s.modo === "tarifa" && (!s.origen || !s.destino)) return `Elige el origen y el destino de la ruta ${i + 1}.`;
+    if ((s.modo === "nueva" || s.modo === "tarifa") && !(s.nombreNuevo || "").trim()) return `Falta el nombre de la ruta ${i + 1}.`;
     const costo = Number(s.costo);
-    if (!Number.isFinite(costo) || costo <= 0) {
-      return `Indica el precio por viaje ($) de la ruta oficial ${i + 1}.`;
-    }
+    if (!Number.isFinite(costo) || costo <= 0) return `Indica el precio por viaje ($) de la ruta ${i + 1}.`;
   }
+  if (!vistoBueno) return "Marca tu visto bueno a los precios para poder aprobar.";
   return null;
 }
 
@@ -255,9 +383,11 @@ function DetalleSolicitud({ solicitud, token, onBack, onActualizado }) {
   const [procesando, setProcesando] = useState(false);
   const [verFormulario, setVerFormulario] = useState(false);
   const [rutasCatalogo, setRutasCatalogo] = useState([]);
-  const [asignaciones, setAsignaciones] = useState([
-    { modo: "existente", rutaId: "", nombreNuevo: "", codigoNuevo: "", costo: "15", descuento: "50" },
-  ]);
+  const [tablas, setTablas] = useState([]);
+  const [vistoBueno, setVistoBueno] = useState(false);
+  const [asignaciones, setAsignaciones] = useState([slotVacio()]);
+  // Cuántas rutas puede asignar: las que pidió el estudiante (1, o 2 para A→B y B→C)
+  const maxRutas = Math.max(1, Math.min(2, (solicitud?.trayectos || []).length || 1));
 
   useEffect(() => {
     setModo(null);
@@ -265,22 +395,19 @@ function DetalleSolicitud({ solicitud, token, onBack, onActualizado }) {
     setCredenciales(null);
     setError("");
     setVerFormulario(false);
-    // Prefill: un slot por trayecto pedido
-    const n = Math.max(1, Math.min(3, (solicitud?.trayectos || []).length || 1));
-    setAsignaciones(
-      Array.from({ length: n }, () => ({
-        modo: "existente",
-        rutaId: "",
-        nombreNuevo: "",
-        costo: "15",
-        descuento: "50",
-      }))
-    );
+    // Un tramo por cada trayecto que pidió el estudiante (máximo 2), sin precio por omisión
+    setAsignaciones(Array.from({ length: maxRutas }, () => slotVacio()));
+    setVistoBueno(false);
   }, [solicitud?.folio]);
+
+  // Cualquier cambio en rutas o precios obliga a dar de nuevo el visto bueno
+  const firma = JSON.stringify(asignaciones.map((a) => [a.modo, a.rutaId, a.nombreNuevo, a.costo]));
+  useEffect(() => { setVistoBueno(false); }, [firma]);
 
   useEffect(() => {
     if (modo === "aprobar") {
       api.rutas().then(setRutasCatalogo).catch(() => setRutasCatalogo([]));
+      api.tarifas(token).then((d) => setTablas(d.tablas || [])).catch(() => setTablas([]));
     }
   }, [modo]);
 
@@ -316,7 +443,7 @@ function DetalleSolicitud({ solicitud, token, onBack, onActualizado }) {
   }
 
   async function confirmarAprobacion() {
-    const errValid = validarAsignaciones(asignaciones);
+    const errValid = validarAsignaciones(asignaciones, vistoBueno);
     if (errValid) {
       setError(errValid);
       return;
@@ -553,15 +680,19 @@ function DetalleSolicitud({ solicitud, token, onBack, onActualizado }) {
             <div>
               <AsignarRutas
                 trayectos={trayectos}
+                maxRutas={maxRutas}
+                tablas={tablas}
                 rutasCatalogo={rutasCatalogo}
                 asignaciones={asignaciones}
                 setAsignaciones={setAsignaciones}
+                vistoBueno={vistoBueno}
+                setVistoBueno={setVistoBueno}
               />
               <div style={{ display: "flex", gap: 8 }}>
                 <button onClick={() => { setModo(null); setError(""); }} disabled={procesando} style={{ flex: 1, padding: "11px 0", borderRadius: 10, border: `1px solid ${C.paperDim}`, background: "#fff", color: C.ink, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>
                   Cancelar
                 </button>
-                <button onClick={confirmarAprobacion} disabled={procesando} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "11px 0", borderRadius: 10, border: "none", background: C.busBlue, color: "#fff", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>
+                <button onClick={confirmarAprobacion} disabled={procesando || !vistoBueno} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "11px 0", borderRadius: 10, border: "none", background: C.busBlue, color: "#fff", fontSize: 12.5, fontWeight: 700, cursor: vistoBueno ? "pointer" : "not-allowed", opacity: vistoBueno ? 1 : 0.5 }}>
                   <CheckCircle2 size={14} /> {procesando ? "Procesando…" : "Confirmar aprobación"}
                 </button>
               </div>
@@ -647,6 +778,83 @@ function ListaSolicitudes({ filtro, setFiltro, conteos, filtradas, cargando, sel
   );
 }
 
+/** Estado del correo a estudiantes y periodo de inscripción (arriba de la lista de solicitudes). */
+function PanelEstado({ token }) {
+  const [correo, setCorreo] = useState(null);
+  const [periodo, setPeriodo] = useState(null);
+  const [abierto, setAbierto] = useState(null); // null | "correo" | "periodo"
+  const [para, setPara] = useState("");
+  const [abre, setAbre] = useState("");
+  const [cierra, setCierra] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const cargar = useCallback(() => {
+    api.correoEstado(token).then(setCorreo).catch(() => {});
+    api.configPublica().then((d) => { setPeriodo(d.inscripciones); setAbre(d.inscripciones.abre || ""); setCierra(d.inscripciones.cierra || ""); }).catch(() => {});
+  }, [token]);
+  useEffect(() => { cargar(); }, [cargar]);
+
+  const correoMal = correo && (!correo.configurado || (correo.ultimoEnvio && !correo.ultimoEnvio.ok));
+  const chip = { display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 10px", borderRadius: 999, fontSize: 12, fontWeight: 700, border: "none", cursor: "pointer", fontFamily: "inherit" };
+
+  async function probar() {
+    setBusy(true); setMsg("");
+    try { const r = await api.correoPrueba(para, token); setMsg(r.mensaje); } catch (e) { setMsg(e.message); } finally { setBusy(false); cargar(); }
+  }
+  async function guardarPeriodo() {
+    setBusy(true); setMsg("");
+    try { const r = await api.guardarInscripciones(abre, cierra, token); setPeriodo(r.inscripciones); setMsg("Periodo guardado."); } catch (e) { setMsg(e.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <div style={{ padding: "12px 20px 0" }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        {correo && (
+          <button type="button" onClick={() => { setAbierto(abierto === "correo" ? null : "correo"); setMsg(""); }} style={{ ...chip, background: correoMal ? `${C.garnet}18` : `${C.mint}33`, color: correoMal ? C.garnet : "#1F7A56" }}>
+            {correoMal ? <ShieldAlert size={14} /> : <CheckCircle2 size={14} />}
+            {correoMal ? "Los correos a estudiantes NO se están enviando" : `Correo a estudiantes: activo (${correo.proveedor})`}
+          </button>
+        )}
+        {periodo && (
+          <button type="button" onClick={() => { setAbierto(abierto === "periodo" ? null : "periodo"); setMsg(""); }} style={{ ...chip, background: periodo.abierta ? `${C.skyBlue}40` : `${C.gold}30`, color: C.navy }}>
+            Inscripciones: {periodo.abierta ? "abiertas" : periodo.estado === "proxima" ? `abren ${periodo.abre}` : `cerradas desde ${periodo.cierra}`}
+            {periodo.abierta && periodo.cierra ? ` hasta ${periodo.cierra}` : ""}
+          </button>
+        )}
+      </div>
+
+      {abierto === "correo" && correo && (
+        <div style={{ marginTop: 10, background: "#fff", border: `1px solid ${C.paperDim}`, borderRadius: 12, padding: 14, fontSize: 13, color: C.ink, lineHeight: 1.5 }}>
+          <div>Proveedor: <strong>{correo.proveedor}</strong>{correo.remitente ? <> · remitente <span className="f-mono">{correo.remitente}</span></> : null}</div>
+          {correo.ultimoEnvio && (
+            <div>Último envío: {correo.ultimoEnvio.ok ? "correcto" : "falló"} · {correo.ultimoEnvio.para}{correo.ultimoEnvio.error ? <> · <span style={{ color: C.garnet }}>{correo.ultimoEnvio.error}</span></> : null}</div>
+          )}
+          {(correo.avisos || []).map((a) => <div key={a} style={{ color: C.garnet, marginTop: 4 }}>{a}</div>)}
+          <div style={{ marginTop: 8, color: "#5B6675" }}>Mientras el correo no funcione, al aprobar aparecen el usuario y la contraseña en pantalla para dárselos al estudiante en persona.</div>
+          <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+            <input value={para} onChange={(e) => setPara(e.target.value)} placeholder="tu.correo@ejemplo.com" style={{ flex: "1 1 220px", padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.paperDim}`, fontSize: 13 }} />
+            <button type="button" disabled={busy || !para} onClick={probar} style={{ ...chip, borderRadius: 8, background: C.navy, color: "#fff", opacity: busy || !para ? 0.6 : 1 }}>{busy ? "Enviando…" : "Enviar correo de prueba"}</button>
+          </div>
+        </div>
+      )}
+
+      {abierto === "periodo" && (
+        <div style={{ marginTop: 10, background: "#fff", border: `1px solid ${C.paperDim}`, borderRadius: 12, padding: 14, fontSize: 13, color: C.ink }}>
+          <div style={{ marginBottom: 8, color: "#5B6675" }}>Fechas en que el público puede enviar solicitudes. Déjalas vacías para tener las inscripciones abiertas siempre.</div>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "end" }}>
+            <label style={{ display: "grid", gap: 4 }}>Abren<input type="date" value={abre} onChange={(e) => setAbre(e.target.value)} style={{ padding: "7px 9px", borderRadius: 8, border: `1px solid ${C.paperDim}` }} /></label>
+            <label style={{ display: "grid", gap: 4 }}>Cierran<input type="date" value={cierra} onChange={(e) => setCierra(e.target.value)} style={{ padding: "7px 9px", borderRadius: 8, border: `1px solid ${C.paperDim}` }} /></label>
+            <button type="button" disabled={busy} onClick={guardarPeriodo} style={{ ...chip, borderRadius: 8, background: C.navy, color: "#fff" }}>Guardar</button>
+            <button type="button" disabled={busy} onClick={() => { setAbre(""); setCierra(""); }} style={{ ...chip, borderRadius: 8, background: C.paper, color: C.navy }}>Quitar fechas</button>
+          </div>
+        </div>
+      )}
+      {msg && <div style={{ marginTop: 8, fontSize: 13, color: C.navy }}>{msg}</div>}
+    </div>
+  );
+}
+
 export default function AdminSolicitudes() {
   const navigate = useNavigate();
   const { staff, logout } = useStaffSesion();
@@ -689,13 +897,9 @@ export default function AdminSolicitudes() {
         variant="desarrollo"
         userLabel={staff?.nombre}
         onLogout={() => { logout(); navigate("/acceso"); }}
-        extra={
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button type="button" onClick={() => navigate("/admin/rutas")} style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", borderRadius: 8, padding: "6px 10px", cursor: "pointer", fontSize: 12 }}>Rutas</button>
-            <button type="button" onClick={() => navigate("/admin/alumnos")} style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", borderRadius: 8, padding: "6px 10px", cursor: "pointer", fontSize: 12 }}>Alumnos</button>
-            <button type="button" onClick={() => navigate("/personal")} style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", borderRadius: 8, padding: "6px 10px", cursor: "pointer", fontSize: 12 }}>Personal</button>
-          </div>
-        } maxWidth={1200}>
+        maxWidth={1200}>
+
+      <PanelEstado token={staff.token} />
 
       {isDesktop ? (
         <div className="split-layout" style={{ padding: 20 }}>

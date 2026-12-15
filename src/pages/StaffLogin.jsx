@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { C } from "../theme";
 import { useStaffSesion } from "../context/StaffSesionContext";
+import { staffHubPath, recordarLoginPersonal } from "../staffPaths";
+import useNoIndex from "../hooks/useNoIndex";
 import PasswordInput from "../components/PasswordInput";
 import { GovHeader, GovFooter, A11yWidget, Card, Btn, Field, inputStyle } from "../components/GovShell";
 
@@ -15,6 +17,7 @@ const ROL_META = {
 };
 
 export default function StaffLogin({ rol = "recaudacion" }) {
+  useNoIndex();
   const meta = ROL_META[rol] || ROL_META.recaudacion;
   const { login } = useStaffSesion();
   const navigate = useNavigate();
@@ -29,6 +32,7 @@ export default function StaffLogin({ rol = "recaudacion" }) {
     try {
       // El contexto llama a la API (con el rol), guarda la sesión y la activa.
       await login(rol, usuario.trim(), password);
+      recordarLoginPersonal(rol);
       navigate(meta.path);
     } catch (ex) {
       setErr(ex.message || "No se pudo iniciar sesión.");
@@ -55,7 +59,7 @@ export default function StaffLogin({ rol = "recaudacion" }) {
             <Btn type="submit" disabled={busy} style={{ width: "100%" }}>{busy ? "Entrando…" : "Entrar"}</Btn>
           </form>
           <p style={{ marginTop: 18, fontSize: 15, textAlign: "center" }}>
-            <Link to="/acceso" style={{ color: C.busBlue }}>← Otros accesos</Link>
+            <Link to={staffHubPath} style={{ color: C.busBlue }}>← Otros accesos</Link>
             {" · "}
             <Link to="/recuperar" style={{ color: C.busBlue }}>Recuperar contraseña</Link>
           </p>

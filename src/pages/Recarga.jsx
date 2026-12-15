@@ -10,7 +10,7 @@ import { C, COSTO_POR_VIAJE } from "../theme";
 import { useStaffSesion } from "../context/StaffSesionContext";
 import useIsDesktop from "../hooks/useIsDesktop";
 import api from "../api";
-import { formatFechaHora } from "../utils";
+import { formatFechaHora, hoyLocalISO } from "../utils";
 import BrandLogos from "../components/BrandLogos";
 import { StaffLayout } from "../components/GovShell";
 
@@ -18,7 +18,7 @@ const MONTO_MAX_RECARGA = 500;
 const READER_ID = "qr-reader-ventanilla";
 
 function ResumenDia({ resumen }) {
-  const { totalMonto = 0, totalViajes = 0, personas = 0, recargas = [] } = resumen || {};
+  const { totalMonto = 0, totalViajes = 0, personas = 0, recargas = [], totalDevuelto = 0 } = resumen || {};
   const porRuta = {};
   recargas.forEach((r) => {
     porRuta[r.ruta] = porRuta[r.ruta] || { viajes: 0, monto: 0 };
@@ -30,8 +30,9 @@ function ResumenDia({ resumen }) {
     <div style={{ marginBottom: 16 }}>
       <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
         <div style={{ flex: 1, background: C.navy, borderRadius: 12, padding: 12, color: "#fff" }}>
-          <div style={{ fontSize: 9.5, color: C.skyBlue, marginBottom: 4 }}>RECAUDADO HOY</div>
+          <div style={{ fontSize: 9.5, color: C.skyBlue, marginBottom: 4 }}>EN CAJA HOY</div>
           <div className="f-mono" style={{ fontSize: 18, fontWeight: 700, color: C.gold }}>${totalMonto}</div>
+          {totalDevuelto > 0 && <div style={{ fontSize: 9.5, color: C.skyBlue, marginTop: 2 }}>ya restadas devoluciones: −${totalDevuelto}</div>}
         </div>
         <div style={{ flex: 1, background: "#fff", border: `1px solid ${C.paperDim}`, borderRadius: 12, padding: 12 }}>
           <div style={{ fontSize: 9.5, color: "#8993A1", marginBottom: 4 }}>VIAJES CARGADOS</div>
@@ -177,7 +178,7 @@ function Busqueda({ query, setQuery, resultados, onSelect, onAbrirQr }) {
 }
 
 function ExportarReporte({ token }) {
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = hoyLocalISO();
   const primerDiaMes = `${hoy.slice(0, 7)}-01`;
   const [desde, setDesde] = useState(primerDiaMes);
   const [hasta, setHasta] = useState(hoy);
@@ -214,7 +215,12 @@ function ExportarReporte({ token }) {
   );
 }
 
-function RecargasHoy({ recargas }) {
+function RecargasHoy({ recargas: soloRecargas, devoluciones = [] }) {
+  // Recargas y devoluciones del día, de la más reciente a la más antigua
+  const recargas = [
+    ...soloRecargas.map((r) => ({ ...r, devolucion: false })),
+    ...devoluciones.map((d) => ({ ...d, devolucion: true })),
+  ].sort((a, b) => String(b.hora).localeCompare(String(a.hora)));
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
@@ -226,13 +232,15 @@ function RecargasHoy({ recargas }) {
           <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 14px", borderBottom: i < recargas.length - 1 ? `1px solid ${C.paperDim}` : "none" }}>
             <div>
               <div style={{ fontSize: 12, fontWeight: 600, color: C.navy }}>{r.nombre}</div>
-              <div style={{ fontSize: 10, color: "#8993A1" }}>{r.viajes} viajes · {formatFechaHora(r.hora)}</div>
+              <div style={{ fontSize: 10, color: "#8993A1" }}>
+                {r.devolucion ? `Devolución · ${r.viajes} viajes · ${r.motivo || ""}` : `${r.viajes} viajes`} · {formatFechaHora(r.hora)}
+              </div>
             </div>
-            <span className="f-mono" style={{ fontSize: 12.5, fontWeight: 700, color: "#1F7A56" }}>+${r.monto}</span>
+            <span className="f-mono" style={{ fontSize: 12.5, fontWeight: 700, color: r.devolucion ? C.garnet : "#1F7A56" }}>{r.devolucion ? `−$${r.monto}` : `+$${r.monto}`}</span>
           </div>
         ))}
         {recargas.length === 0 && (
-          <div style={{ padding: 16, textAlign: "center", fontSize: 12, color: "#8993A1" }}>Aún no hay recargas hoy.</div>
+          <div style={{ padding: 16, textAlign: "center", fontSize: 12, color: "#8993A1" }}>Aún no hay movimientos hoy.</div>
         )}
       </div>
     </div>
@@ -278,8 +286,14 @@ function TicketRecarga({ ticket, onNueva, onImprimir }) {
         <div style={{ fontSize: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderBottom: `1px solid ${C.paperDim}` }}>
             <span style={{ color: "#6b7785" }}>Concepto</span>
-            <span style={{ fontWeight: 600, color: C.ink }}>Recarga de viajes ({ticket.modo === "monto" ? "por monto" : "por viajes"})</span>
+            <span style={{ fontWeight: 600, color: C.ink }}>Recarga de viajes ({ticket.modo === "monto" ? "por monto" : ticket.modo === "por-ruta" ? "por ruta" : "por viajes"})</span>
           </div>
+          {ticket.dosRutas && Array.isArray(ticket.detalle) && ticket.detalle.map((d) => (
+            <div key={d.rutaId} style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderBottom: `1px solid ${C.paperDim}`, gap: 10 }}>
+              <span style={{ color: "#6b7785", minWidth: 0 }}>{d.ruta}</span>
+              <span className="f-mono" style={{ fontWeight: 700, color: C.navy, whiteSpace: "nowrap" }}>+{d.viajes} · ${d.monto}</span>
+            </div>
+          ))}
           <div style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderBottom: `1px solid ${C.paperDim}` }}>
             <span style={{ color: "#6b7785" }}>Viajes acreditados</span>
             <span className="f-mono" style={{ fontWeight: 700, color: C.navy }}>+{ticket.viajes}</span>
@@ -292,10 +306,17 @@ function TicketRecarga({ ticket, onNueva, onImprimir }) {
             <span style={{ color: "#6b7785" }}>Saldo anterior</span>
             <span className="f-mono">{ticket.saldoAnterior} viajes</span>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", padding: "7px 0" }}>
-            <span style={{ color: "#6b7785" }}>Saldo actual</span>
-            <span className="f-mono" style={{ fontWeight: 800, color: C.navy, fontSize: 14 }}>{ticket.saldoNuevo} viajes</span>
-          </div>
+          {ticket.dosRutas && Array.isArray(ticket.saldoPorRuta) ? ticket.saldoPorRuta.map((r) => (
+            <div key={r.rutaId} style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", gap: 10 }}>
+              <span style={{ color: "#6b7785", minWidth: 0 }}>Saldo · {r.ruta}</span>
+              <span className="f-mono" style={{ fontWeight: 800, color: C.navy, fontSize: 14, whiteSpace: "nowrap" }}>{r.viajes} viajes</span>
+            </div>
+          )) : (
+            <div style={{ display: "flex", justifyContent: "space-between", padding: "7px 0" }}>
+              <span style={{ color: "#6b7785" }}>Saldo actual</span>
+              <span className="f-mono" style={{ fontWeight: 800, color: C.navy, fontSize: 14 }}>{ticket.saldoNuevo} viajes</span>
+            </div>
+          )}
         </div>
 
         <div style={{ marginTop: 12, fontSize: 9.5, color: "#8993A1", textAlign: "center" }}>
@@ -331,9 +352,74 @@ function TicketRecarga({ ticket, onNueva, onImprimir }) {
   );
 }
 
+function Contador({ valor, setValor, paso = 5, min = 0 }) {
+  const btn = { width: 34, height: 34, borderRadius: 9, border: "none", background: C.navySoft, color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" };
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 16 }}>
+      <button type="button" aria-label="Menos" onClick={() => setValor((n) => Math.max(min, n - paso))} style={btn}><Minus size={15} /></button>
+      <div className="f-mono" style={{ fontSize: 28, fontWeight: 700, minWidth: 60, textAlign: "center" }}>{valor}</div>
+      <button type="button" aria-label="Más" onClick={() => setValor((n) => n + paso)} style={btn}><Plus size={15} /></button>
+    </div>
+  );
+}
+
+function PanelDevolucion({ seleccionado, onHecha, token }) {
+  const dos = !!seleccionado.dosRutas;
+  const [abierto, setAbierto] = useState(false);
+  const [viajes, setViajes] = useState(1);
+  const [rutaId, setRutaId] = useState("ambas");
+  const [motivo, setMotivo] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const rutas = seleccionado.rutas || [];
+  const costoUno = rutaId === "ambas" ? (seleccionado.costoPorViaje || 0) : (rutas.find((r) => String(r.id) === String(rutaId))?.costoEstudiante || 0);
+  if (!abierto) {
+    return (
+      <button type="button" onClick={() => setAbierto(true)} style={{ width: "100%", marginTop: 10, padding: "9px 0", borderRadius: 10, border: "1px solid rgba(255,255,255,0.25)", background: "transparent", color: C.skyBlue, fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}>
+        Registrar una devolución de dinero
+      </button>
+    );
+  }
+  async function confirmar() {
+    setErr("");
+    if (motivo.trim().length < 4) { setErr("Escribe el motivo (queda registrado en el corte)."); return; }
+    const monto = viajes * costoUno;
+    if (!window.confirm(`¿Devolver $${monto} (${viajes} viaje${viajes === 1 ? "" : "s"}${dos ? (rutaId === "ambas" ? " completos" : " de una ruta") : ""}) a ${seleccionado.nombre}?`)) return;
+    setBusy(true);
+    try {
+      const body = { matricula: seleccionado.matricula, motivo: motivo.trim() };
+      if (dos && rutaId !== "ambas") body.porRuta = [{ rutaId: Number(rutaId), viajes }];
+      else body.viajes = viajes;
+      const r = await api.devolucion(body, token);
+      setAbierto(false); setMotivo(""); setViajes(1);
+      onHecha(r);
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+  return (
+    <div style={{ marginTop: 12, background: "rgba(0,0,0,0.22)", borderRadius: 12, padding: 12 }}>
+      <div style={{ fontSize: 11.5, fontWeight: 800, color: C.gold, marginBottom: 8 }}>Devolución de dinero</div>
+      {dos && (
+        <select value={rutaId} onChange={(e) => setRutaId(e.target.value)} style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "none", marginBottom: 8, fontSize: 12 }}>
+          <option value="ambas">Viajes completos (sus dos rutas)</option>
+          {rutas.map((r) => <option key={r.id} value={r.id}>Solo {r.nombre} (tiene {r.viajes})</option>)}
+        </select>
+      )}
+      <div style={{ fontSize: 10.5, color: C.skyBlue, marginBottom: 6 }}>Viajes a devolver</div>
+      <Contador valor={viajes} setValor={setViajes} paso={1} min={1} />
+      <input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo (ej. se cambió de escuela)" style={{ width: "100%", boxSizing: "border-box", marginTop: 10, padding: "9px 10px", borderRadius: 8, border: "none", fontSize: 12 }} />
+      <div style={{ fontSize: 11.5, color: "#fff", margin: "10px 0" }}>Se devuelven <strong className="f-mono">${viajes * costoUno}</strong> en efectivo.</div>
+      {err && <div style={{ color: "#F5C6D3", fontSize: 11.5, marginBottom: 8 }}>{err}</div>}
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="button" onClick={() => { setAbierto(false); setErr(""); }} style={{ flex: 1, padding: "9px 0", borderRadius: 9, border: "1px solid rgba(255,255,255,0.3)", background: "transparent", color: "#fff", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>Cancelar</button>
+        <button type="button" disabled={busy} onClick={confirmar} style={{ flex: 1, padding: "9px 0", borderRadius: 9, border: "none", background: "#fff", color: C.garnet, fontWeight: 800, fontSize: 12, cursor: "pointer" }}>{busy ? "Guardando…" : "Devolver"}</button>
+      </div>
+    </div>
+  );
+}
+
 function PanelRecarga({
   seleccionado, ticket, modo, setModo, numViajes, setNumViajes, montoPesos, setMontoPesos,
-  error, procesando, onConfirmar, onNueva, onImprimir,
+  porRuta, setPorRuta, error, procesando, onConfirmar, onNueva, onImprimir, onDevolucion, token,
 }) {
   if (!seleccionado && !ticket) {
     return (
@@ -348,11 +434,24 @@ function PanelRecarga({
     return <TicketRecarga ticket={ticket} onNueva={onNueva} onImprimir={onImprimir} />;
   }
 
+  const dos = !!seleccionado.dosRutas;
+  const rutas = seleccionado.rutas || [];
+  // Con dos rutas, "un viaje" = un viaje completo (un viaje en cada tramo, cada uno a su precio)
   const costo = seleccionado.costoPorViaje || COSTO_POR_VIAJE;
+  const viajesDesdeMonto = Math.floor(Number(montoPesos || 0) / costo);
   const montoEstimado = modo === "viajes"
     ? numViajes * costo
-    : Math.floor(Number(montoPesos || 0) / costo) * costo;
-  const viajesDesdeMonto = Math.floor(Number(montoPesos || 0) / costo);
+    : modo === "ruta"
+      ? rutas.reduce((s, r) => s + (Number(porRuta[r.id]) || 0) * r.costoEstudiante, 0)
+      : viajesDesdeMonto * costo;
+  const unidad = dos ? "viaje completo" : "viaje";
+  const pasaTope = montoEstimado > MONTO_MAX_RECARGA;
+  const tab = (id, texto) => (
+    <button type="button" onClick={() => setModo(id)} style={{
+      flex: 1, padding: "8px 0", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 11.5, fontWeight: 700,
+      background: modo === id ? C.gold : "transparent", color: modo === id ? C.navy : C.skyBlue,
+    }}>{texto}</button>
+  );
 
   return (
     <div style={{ background: C.navy, borderRadius: 14, padding: 16, color: "#fff" }}>
@@ -370,63 +469,43 @@ function PanelRecarga({
           )}
         </div>
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 10, letterSpacing: 0.5, color: C.skyBlue }}>TARJETA ESTUDIANTIL</div>
+          <div style={{ fontSize: 10, letterSpacing: 0.5, color: C.skyBlue }}>TARJETA ESTUDIANTIL{dos ? " · DOS RUTAS (TRASBORDO)" : ""}</div>
           <div className="f-display" style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.25 }}>{seleccionado.nombre}</div>
           <div className="f-mono" style={{ fontSize: 11, color: C.skyBlue }}>{seleccionado.matricula}</div>
         </div>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 10.5, color: C.skyBlue, marginBottom: 4 }}>
-        <Bus size={11} /> {seleccionado.ruta}
-      </div>
-      <div style={{
-        fontSize: 12, marginBottom: 14, padding: "8px 10px", borderRadius: 8,
-        background: seleccionado.viajesRestantes === 0 ? "rgba(122,25,61,0.35)" : "rgba(255,255,255,0.08)",
-      }}>
-        Saldo actual: <strong className="f-mono" style={{ fontSize: 15 }}>{seleccionado.viajesRestantes}</strong> viajes
-        {seleccionado.viajesRestantes === 0 && " · sin saldo"}
-        <span style={{ opacity: 0.75 }}> · ${costo}/viaje (40% del boleto)</span>
-      </div>
-
-      {/* Modo viajes | pesos */}
-      <div style={{ display: "flex", gap: 4, background: "rgba(0,0,0,0.2)", borderRadius: 10, padding: 3, marginBottom: 14 }}>
-        <button
-          type="button"
-          onClick={() => setModo("viajes")}
-          style={{
-            flex: 1, padding: "8px 0", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 11.5, fontWeight: 700,
-            background: modo === "viajes" ? C.gold : "transparent",
-            color: modo === "viajes" ? C.navy : C.skyBlue,
-          }}
-        >
-          Por viajes
-        </button>
-        <button
-          type="button"
-          onClick={() => setModo("monto")}
-          style={{
-            flex: 1, padding: "8px 0", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 11.5, fontWeight: 700,
-            background: modo === "monto" ? C.gold : "transparent",
-            color: modo === "monto" ? C.navy : C.skyBlue,
-          }}
-        >
-          Por pesos ($)
-        </button>
-      </div>
-
-      {modo === "viajes" ? (
-        <>
-          <div style={{ fontSize: 10.5, color: C.skyBlue, marginBottom: 8 }}>¿Cuántos viajes va a recargar?</div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 16, marginBottom: 6 }}>
-            <button type="button" onClick={() => setNumViajes((n) => Math.max(1, n - 5))} style={{ width: 34, height: 34, borderRadius: 9, border: "none", background: C.navySoft, color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <Minus size={15} />
-            </button>
-            <div className="f-mono" style={{ fontSize: 28, fontWeight: 700, minWidth: 60, textAlign: "center" }}>{numViajes}</div>
-            <button type="button" onClick={() => setNumViajes((n) => n + 5)} style={{ width: 34, height: 34, borderRadius: 9, border: "none", background: C.navySoft, color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <Plus size={15} />
-            </button>
+      {/* Saldo de cada ruta */}
+      <div style={{ display: "grid", gap: 6, marginBottom: 14 }}>
+        {rutas.length === 0 && <div style={{ fontSize: 12, color: "#F5C6D3" }}>Sin rutas asignadas: avisa a Desarrollo Social.</div>}
+        {rutas.map((r) => (
+          <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 8, background: r.viajes === 0 ? "rgba(122,25,61,0.35)" : "rgba(255,255,255,0.08)" }}>
+            <Bus size={12} color={C.skyBlue} style={{ flexShrink: 0 }} />
+            <div style={{ flex: 1, minWidth: 0, fontSize: 11.5 }}>
+              <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.nombre}</div>
+              <div style={{ fontSize: 10, color: C.skyBlue }}>${r.costoEstudiante}/viaje (40% de ${r.costoBoleto})</div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <div className="f-mono" style={{ fontSize: 16, fontWeight: 700 }}>{r.viajes}</div>
+              <div style={{ fontSize: 9.5, color: C.skyBlue }}>{r.viajes === 0 ? "sin saldo" : "viajes"}</div>
+            </div>
           </div>
-          <div style={{ display: "flex", justifyContent: "center", gap: 6, marginBottom: 14 }}>
+        ))}
+        {dos && <div style={{ fontSize: 10.5, color: C.skyBlue }}>Un viaje completo (sus dos camiones) cuesta <strong>${costo}</strong>.</div>}
+      </div>
+
+      {/* Modo */}
+      <div style={{ display: "flex", gap: 4, background: "rgba(0,0,0,0.2)", borderRadius: 10, padding: 3, marginBottom: 14 }}>
+        {tab("viajes", dos ? "Viajes completos" : "Por viajes")}
+        {tab("monto", "Por pesos ($)")}
+        {dos && tab("ruta", "Por ruta")}
+      </div>
+
+      {modo === "viajes" && (
+        <>
+          <div style={{ fontSize: 10.5, color: C.skyBlue, marginBottom: 8 }}>{dos ? "¿Cuántos viajes completos? (se carga lo mismo en sus dos rutas)" : "¿Cuántos viajes va a recargar?"}</div>
+          <Contador valor={numViajes} setValor={setNumViajes} paso={5} min={1} />
+          <div style={{ display: "flex", justifyContent: "center", gap: 6, margin: "6px 0 14px" }}>
             {[10, 20, 30].map((n) => (
               <button key={n} type="button" onClick={() => setNumViajes(n)} style={{ fontSize: 10.5, padding: "4px 10px", borderRadius: 999, border: `1px solid ${numViajes === n ? C.gold : C.navySoft}`, background: numViajes === n ? C.gold : "transparent", color: numViajes === n ? C.navy : C.skyBlue, fontWeight: 700, cursor: "pointer" }}>
                 {n}
@@ -434,7 +513,8 @@ function PanelRecarga({
             ))}
           </div>
         </>
-      ) : (
+      )}
+      {modo === "monto" && (
         <>
           <div style={{ fontSize: 10.5, color: C.skyBlue, marginBottom: 8 }}>¿Cuánto paga en efectivo? ($)</div>
           <input
@@ -452,11 +532,11 @@ function PanelRecarga({
           />
           <div style={{ fontSize: 11, color: C.skyBlue, textAlign: "center", marginBottom: 14 }}>
             {viajesDesdeMonto >= 1
-              ? `Se acreditarán ${viajesDesdeMonto} viaje${viajesDesdeMonto === 1 ? "" : "s"} ($${viajesDesdeMonto * costo})`
-              : `Monto mínimo: $${costo} (1 viaje)`}
+              ? `Se acreditarán ${viajesDesdeMonto} ${unidad}${viajesDesdeMonto === 1 ? "" : "s"} ($${viajesDesdeMonto * costo})${Number(montoPesos) > viajesDesdeMonto * costo ? ` · cambio: $${Number(montoPesos) - viajesDesdeMonto * costo}` : ""}`
+              : `Monto mínimo: $${costo} (1 ${unidad})`}
           </div>
-          <div style={{ display: "flex", justifyContent: "center", gap: 6, marginBottom: 14 }}>
-            {[costo * 10, costo * 20, 100, 200].map((n) => (
+          <div style={{ display: "flex", justifyContent: "center", gap: 6, marginBottom: 14, flexWrap: "wrap" }}>
+            {[...new Set([costo * 10, costo * 20, 100, 200])].filter((n) => n <= MONTO_MAX_RECARGA).map((n) => (
               <button key={n} type="button" onClick={() => setMontoPesos(String(n))} style={{ fontSize: 10.5, padding: "4px 10px", borderRadius: 999, border: `1px solid ${Number(montoPesos) === n ? C.gold : C.navySoft}`, background: Number(montoPesos) === n ? C.gold : "transparent", color: Number(montoPesos) === n ? C.navy : C.skyBlue, fontWeight: 700, cursor: "pointer" }}>
                 ${n}
               </button>
@@ -464,9 +544,20 @@ function PanelRecarga({
           </div>
         </>
       )}
+      {modo === "ruta" && (
+        <div style={{ display: "grid", gap: 10, marginBottom: 14 }}>
+          <div style={{ fontSize: 10.5, color: C.skyBlue }}>Carga cada ruta por separado (por ejemplo, si solo usa uno de los camiones algunos días).</div>
+          {rutas.map((r) => (
+            <div key={r.id} style={{ background: "rgba(255,255,255,0.06)", borderRadius: 10, padding: 10 }}>
+              <div style={{ fontSize: 11, marginBottom: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.nombre} · ${r.costoEstudiante}/viaje</div>
+              <Contador valor={Number(porRuta[r.id]) || 0} setValor={(fn) => setPorRuta((p) => ({ ...p, [r.id]: typeof fn === "function" ? fn(Number(p[r.id]) || 0) : fn }))} paso={1} min={0} />
+            </div>
+          ))}
+        </div>
+      )}
 
-      <div style={{ background: "rgba(255,255,255,0.06)", borderRadius: 10, padding: "10px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-        <span style={{ fontSize: 11.5, color: C.skyBlue }}>Total a cobrar</span>
+      <div style={{ background: pasaTope ? "rgba(122,25,61,0.35)" : "rgba(255,255,255,0.06)", borderRadius: 10, padding: "10px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+        <span style={{ fontSize: 11.5, color: C.skyBlue }}>Total a cobrar{pasaTope ? ` · pasa el límite de $${MONTO_MAX_RECARGA}` : ""}</span>
         <span className="f-mono" style={{ fontSize: 18, fontWeight: 700, color: C.gold }}>${montoEstimado}</span>
       </div>
 
@@ -479,15 +570,18 @@ function PanelRecarga({
       <button
         type="button"
         onClick={onConfirmar}
-        disabled={procesando}
+        disabled={procesando || pasaTope || montoEstimado <= 0 || rutas.length === 0}
         style={{
           width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 7,
           padding: "12px 0", borderRadius: 10, border: "none", background: C.gold, color: C.navy,
           fontSize: 13, fontWeight: 700, cursor: procesando ? "default" : "pointer",
+          opacity: (pasaTope || montoEstimado <= 0 || rutas.length === 0) ? 0.5 : 1,
         }}
       >
-        <Wallet size={15} /> {procesando ? "Procesando…" : "Confirmar recarga"}
+        <Wallet size={15} /> {procesando ? "Procesando…" : `Confirmar recarga · $${montoEstimado}`}
       </button>
+
+      {rutas.some((r) => r.viajes > 0) && <PanelDevolucion seleccionado={seleccionado} onHecha={onDevolucion} token={token} />}
     </div>
   );
 }
@@ -496,12 +590,16 @@ export default function Recarga() {
   const navigate = useNavigate();
   const { staff, logout } = useStaffSesion();
   const isDesktop = useIsDesktop();
+
+  // Tutorial obligatorio la primera vez que la persona de ventanilla inicia sesión (y repaso opcional)
+  const setVerTutorial = () => window.dispatchEvent(new Event("abrir-tutorial-rol"));
   const [query, setQuery] = useState("");
   const [resultados, setResultados] = useState([]);
   const [seleccionado, setSeleccionado] = useState(null);
   const [modo, setModo] = useState("viajes"); // viajes | monto
   const [numViajes, setNumViajes] = useState(10);
   const [montoPesos, setMontoPesos] = useState("150");
+  const [porRuta, setPorRuta] = useState({});
   const [ticket, setTicket] = useState(null);
   const [error, setError] = useState("");
   const [procesando, setProcesando] = useState(false);
@@ -526,7 +624,9 @@ export default function Recarga() {
   function seleccionar(a) {
     setSeleccionado(a);
     setNumViajes(10);
-    setMontoPesos(String((a.costoPorViaje || COSTO_POR_VIAJE) * 10));
+    setMontoPesos(String(Math.min(MONTO_MAX_RECARGA, (a.costoPorViaje || COSTO_POR_VIAJE) * 10)));
+    setPorRuta({});
+    setModo("viajes");
     setTicket(null);
     setError("");
     setQuery("");
@@ -551,9 +651,12 @@ export default function Recarga() {
 
   async function confirmarRecarga() {
     if (!seleccionado) return;
+    const costo = Number(seleccionado.costoPorViaje) || 0;
     const montoCalc = modo === "viajes"
-      ? (Number(numViajes) || 0) * (Number(seleccionado.costoEstudiante) || 0)
-      : (Number(montoPesos) || 0);
+      ? (Number(numViajes) || 0) * costo
+      : modo === "ruta"
+        ? (seleccionado.rutas || []).reduce((s, r) => s + (Number(porRuta[r.id]) || 0) * r.costoEstudiante, 0)
+        : Math.floor((Number(montoPesos) || 0) / (costo || 1)) * costo;
     if (montoCalc > MONTO_MAX_RECARGA) {
       setError(`El límite por recarga es $${MONTO_MAX_RECARGA}. Reduce el monto o la cantidad de viajes.`);
       return;
@@ -563,7 +666,9 @@ export default function Recarga() {
     try {
       const body = modo === "viajes"
         ? { matricula: seleccionado.matricula, viajes: numViajes }
-        : { matricula: seleccionado.matricula, monto: Number(montoPesos) };
+        : modo === "ruta"
+          ? { matricula: seleccionado.matricula, porRuta: (seleccionado.rutas || []).map((r) => ({ rutaId: r.id, viajes: Number(porRuta[r.id]) || 0 })) }
+          : { matricula: seleccionado.matricula, monto: Number(montoPesos) };
       const data = await api.registrarRecarga(body, staff.token);
       setSeleccionado(null);
       cargarResumen();
@@ -587,23 +692,13 @@ export default function Recarga() {
   }
 
   
-  async function hacerDevolucion() {
-    if (!seleccionado) return;
-    const monto = window.prompt("Monto a devolver ($):");
-    if (!monto) return;
-    if (!window.confirm(`¿Confirmar devolución de $${monto} a ${seleccionado.nombre}?`)) return;
+  async function devolucionHecha(r) {
+    alert(`Devolución ${r.folio}: −${r.viajesDevueltos} viajes · $${r.monto} en efectivo.`);
+    cargarResumen();
     try {
-      const r = await api.devolucion({ matricula: seleccionado.matricula, monto: Number(monto), motivo: "Devolución ventanilla" }, staff.token);
-      alert(`Devolución ${r.folio}: −${r.viajesDevueltos} viajes. Saldo nuevo: ${r.saldoNuevo}`);
-      // refresh
-      try {
-        const f = await api.alumnoPorMatricula(seleccionado.matricula, staff.token);
-        if (f) setSeleccionado(f);
-        else setSeleccionado({ ...seleccionado, viajesRestantes: r.saldoNuevo });
-      } catch { setSeleccionado({ ...seleccionado, viajesRestantes: r.saldoNuevo }); }
-    } catch (e) {
-      alert(e.message);
-    }
+      const f = await api.alumnoPorMatricula(seleccionado.matricula, staff.token);
+      if (f) setSeleccionado(f);
+    } catch { /* se queda la ficha anterior */ }
   }
 
   function salir() {
@@ -617,15 +712,15 @@ export default function Recarga() {
     setError("");
   }
 
+
+
   return (
     <StaffLayout
         title="Ventanilla de cobros"
         variant="finanzas"
         userLabel={staff?.nombre || staff?.usuario}
         onLogout={salir}
-        extra={
-          <button type="button" onClick={() => navigate("/personal")} style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", borderRadius: 8, padding: "6px 10px", cursor: "pointer", fontSize: 12 }}>Personal</button>
-        } maxWidth={1200}>
+        maxWidth={1200}>
       <style>{`
         @media print {
           body * { visibility: hidden !important; }
@@ -639,6 +734,8 @@ export default function Recarga() {
         <div style={{ fontSize: 11.5, color: "#6b7785", marginBottom: 14 }}>
           <Calendar size={11} style={{ verticalAlign: -1, marginRight: 4 }} />
           Hoy · Busca por nombre o escanea el QR · Cobra por viajes o por pesos
+          {" · "}
+          <button type="button" onClick={() => setVerTutorial(true)} style={{ background: "none", border: "none", padding: 0, color: C.busBlue, fontWeight: 700, fontSize: 11.5, cursor: "pointer", fontFamily: "inherit", textDecoration: "underline" }}>Ver tutorial</button>
         </div>
 
         {errorQr && (
@@ -667,7 +764,7 @@ export default function Recarga() {
                   onAbrirQr={() => { setErrorQr(""); setEscaneando(true); }}
                 />
               )}
-              <RecargasHoy recargas={resumen?.recargas || []} />
+              <RecargasHoy recargas={resumen?.recargas || []} devoluciones={resumen?.devoluciones || []} />
               <div style={{ marginTop: 12 }}><ExportarReporte token={staff.token} /></div>
             </div>
             <div className="split-right">
@@ -686,6 +783,10 @@ export default function Recarga() {
                 onConfirmar={confirmarRecarga}
                 onNueva={nuevaRecarga}
                 onImprimir={imprimirTicket}
+                porRuta={porRuta}
+                setPorRuta={setPorRuta}
+                onDevolucion={devolucionHecha}
+                token={staff.token}
               />
             </div>
           </div>
@@ -726,11 +827,15 @@ export default function Recarga() {
                   onConfirmar={confirmarRecarga}
                   onNueva={nuevaRecarga}
                   onImprimir={imprimirTicket}
+                  porRuta={porRuta}
+                  setPorRuta={setPorRuta}
+                  onDevolucion={devolucionHecha}
+                  token={staff.token}
                 />
               </>
             ) : (
               <div style={{ marginTop: 18 }}>
-                <RecargasHoy recargas={resumen?.recargas || []} />
+                <RecargasHoy recargas={resumen?.recargas || []} devoluciones={resumen?.devoluciones || []} />
                 <div style={{ marginTop: 12 }}><ExportarReporte token={staff.token} /></div>
               </div>
             )}
