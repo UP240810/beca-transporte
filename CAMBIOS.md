@@ -99,8 +99,8 @@
 - Preguntas frecuentes actualizadas (quién revisa, recuperar contraseña por correo, dos rutas, sin señal).
 
 ## Videos y guías
-- **Bienvenida obligatoria** (`public/bienvenida.mp4`, 88 s): la primera vez que se abre la app en las páginas públicas; no se puede adelantar, acelerar ni cerrar. Después salen términos, privacidad y cookies.
-- **Guía por rol en el primer inicio de sesión** para los 6 roles (estudiante, chofer, ventanilla, Desarrollo Social, Recaudación, admin. de transportistas): `public/tutorial-*.mp4` de 52–82 s. Se marca vista en el servidor por cuenta. El botón «Tutorial» del encabezado (o «Ver otra vez el tutorial» del estudiante) la vuelve a mostrar y ahí sí se puede cerrar.
+- **Bienvenida obligatoria** (`public/bienvenida.mp4`, 82 s, con voz): la primera vez que se abre la app en las páginas públicas; no se puede adelantar, acelerar ni cerrar. Después salen términos, privacidad y cookies.
+- **Guía por rol en el primer inicio de sesión** para los 6 roles (estudiante, chofer, ventanilla, Desarrollo Social, Recaudación, admin. de transportistas): `public/tutorial-*.mp4` de 47–72 s, narradas con voz. Se marca vista en el servidor por cuenta. El botón «Tutorial» del encabezado (o «Ver otra vez el tutorial» del estudiante) la vuelve a mostrar y ahí sí se puede cerrar.
 - El video «Instala Pase Calvillo» ya no se abre solo (para no encimarse con la bienvenida); queda en el botón «Cómo instalar la app».
 - Videos de capacitación de ~3 min por área + uno general: se entregan aparte (no van dentro de la app).
 
