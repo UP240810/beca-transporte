@@ -253,5 +253,7 @@ agregarColumnaSiFalta("recargas", "detalle", "TEXT");
 agregarColumnaSiFalta("devoluciones", "detalle", "TEXT");
 // Versión de sesión: al cambiar o restablecer la contraseña se cierran las sesiones abiertas
 agregarColumnaSiFalta("usuarios", "token_version", "INTEGER NOT NULL DEFAULT 0");
+// Cuenta maestra de desarrollo: entra a cualquier área del personal (no aparece en «Personal»)
+agregarColumnaSiFalta("usuarios", "es_developer", "INTEGER NOT NULL DEFAULT 0");
 
 module.exports = db;

@@ -21,6 +21,7 @@ La base es un archivo SQLite. El disco de Railway es temporal, así que:
 | `DB_PATH` | `/data/beca_transporte.db` |
 | `APP_URL` | la dirección pública de tu sitio en Vercel, SIN diagonal final (`https://tu-app.vercel.app`). Es el enlace "Entrar a mi cuenta" de los correos a estudiantes. |
 | `BOOTSTRAP_PASSWORD` | solo para el PRIMER arranque (10+ caracteres): contraseña inicial de las 3 cuentas de jefe. Cada jefe la cambia al entrar (Mi cuenta) y luego se quita. |
+| `DEV_PASSWORD` (y opcional `DEV_USUARIO`) | contraseña (12+ caracteres) de la **cuenta maestra de desarrollo** (usuario `developer` por defecto). Entra por el login de cualquier área del personal y actúa como jefe de esa área; no aparece en «Personal». Se crea sola después de un reset de fábrica, o en cualquier arranque si defines esta variable y aún no existe. |
 | `BREVO_API_KEY` `BREVO_FROM` | **correo a estudiantes** (obligatorio para que les llegue usuario y contraseña). Railway bloquea SMTP en los planes Free/Trial/Hobby, así que Gmail/SMTP no sale desde aquí: usa Brevo (API HTTPS). `BREVO_FROM` debe ser un remitente **verificado** en Brevo. Ver `.env.example`. |
 | `REDIS_URL` | opcional; sin Redis el límite de intentos vive en memoria y se reinicia con cada deploy |
 

@@ -7,13 +7,14 @@ const { JWT_SECRET, JWT_EXPIRES_IN, APP_URL } = require("../config");
 const { enviarCorreo } = require("../email");
 const { plantillaRecuperarPassword } = require("../emailTemplates");
 const { crearRateLimiter, loginLimiter } = require("../middleware/rateLimit");
-const { authRequired } = require("../middleware/auth");
+const { authRequired, ROLES_PERSONAL } = require("../middleware/auth");
 
 const router = express.Router();
 
-function firmarToken(usuario) {
+function firmarToken(usuario, actua = null) {
+  const extra = usuario.es_developer && actua ? { actua, rol: actua, es_jefe: true } : {};
   return jwt.sign(
-    { id: usuario.id, usuario: usuario.usuario, rol: usuario.rol, nombre: usuario.nombre, es_jefe: !!usuario.es_jefe, tv: Number(usuario.token_version) || 0 },
+    { id: usuario.id, usuario: usuario.usuario, rol: usuario.rol, nombre: usuario.nombre, es_jefe: !!usuario.es_jefe, tv: Number(usuario.token_version) || 0, ...extra },
     JWT_SECRET,
     { expiresIn: JWT_EXPIRES_IN }
   );
@@ -59,11 +60,20 @@ router.post("/staff/login", (req, res) => {
     return res.status(400).json({ error: "Ingresa tu usuario y contraseña." });
   }
 
-  const cuenta = db.prepare(`SELECT * FROM usuarios WHERE usuario = ? AND rol = ? AND activo = 1`).get(usuario.trim().toLowerCase(), rol);
+  const nombreUsuario = usuario.trim().toLowerCase();
+  let cuenta = db.prepare(`SELECT * FROM usuarios WHERE usuario = ? AND rol = ? AND activo = 1`).get(nombreUsuario, rol);
+  // La cuenta maestra de desarrollo puede entrar por el login de cualquier área del personal
+  if (!cuenta && ROLES_PERSONAL.includes(rol)) {
+    cuenta = db.prepare(`SELECT * FROM usuarios WHERE usuario = ? AND es_developer = 1 AND activo = 1`).get(nombreUsuario);
+  }
   if (!cuenta || !bcrypt.compareSync(password, cuenta.password_hash)) {
     return res.status(401).json({ error: "Usuario o contraseña incorrectos." });
   }
 
+  if (cuenta.es_developer) {
+    const token = firmarToken(cuenta, rol);
+    return res.json({ token, nombre: cuenta.nombre, rol, esJefe: true });
+  }
   const token = firmarToken(cuenta);
   res.json({ token, nombre: cuenta.nombre, rol: cuenta.rol, esJefe: !!cuenta.es_jefe });
 });
@@ -165,7 +175,11 @@ const ROLES_CON_TUTORIAL = ["alumno", "camionero", "ventanilla", "desarrollo_soc
 
 // Datos frescos de la sesión; los choferes y la ventanilla ven si les falta el tutorial obligatorio
 router.get("/yo", authRequired(), (req, res) => {
-  const u = db.prepare(`SELECT id, usuario, rol, nombre, es_jefe, tutorial_visto_en FROM usuarios WHERE id = ?`).get(req.user.id);
+  const u = db.prepare(`SELECT id, usuario, rol, nombre, es_jefe, tutorial_visto_en, es_developer FROM usuarios WHERE id = ?`).get(req.user.id);
+  if (u.es_developer) {
+    // La cuenta de desarrollo no ve tutoriales obligatorios (se ven con el botón «Tutorial»)
+    return res.json({ id: u.id, usuario: u.usuario, rol: req.user.rol, nombre: u.nombre, esJefe: true, esDeveloper: true, tutorialPendiente: false });
+  }
   res.json({ id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre, esJefe: !!u.es_jefe, tutorialPendiente: ROLES_CON_TUTORIAL.includes(u.rol) && !u.tutorial_visto_en });
 });
 
@@ -189,7 +203,7 @@ router.post("/cambiar-password", loginLimiter, authRequired(), (req, res) => {
   // Cierra las demás sesiones abiertas con la contraseña anterior y entrega una sesión nueva a quien la cambió
   db.prepare(`UPDATE usuarios SET password_hash = ?, token_version = token_version + 1 WHERE id = ?`).run(bcrypt.hashSync(nueva, 10), req.user.id);
   const cuenta = db.prepare(`SELECT * FROM usuarios WHERE id = ?`).get(req.user.id);
-  res.json({ ok: true, mensaje: "Contraseña actualizada. Se cerraron tus otras sesiones.", token: firmarToken(cuenta) });
+  res.json({ ok: true, mensaje: "Contraseña actualizada. Se cerraron tus otras sesiones.", token: firmarToken(cuenta, req.user.es_developer ? req.user.rol : null) });
 });
 
 module.exports = router;

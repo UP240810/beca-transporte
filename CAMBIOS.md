@@ -112,3 +112,9 @@
 1. Railway → Variables: `BREVO_API_KEY`, `BREVO_FROM` (remitente verificado). Opcional: `INSCRIPCIONES_ABRE`, `INSCRIPCIONES_CIERRA` (o configúralo desde la app).
 2. Redeploy del backend (las migraciones corren solas y no borran datos) y del frontend.
 3. Desarrollo Social: revisar que el chip de correo esté en verde y mandar un correo de prueba.
+
+## Cuenta maestra de desarrollo (17 dic 2026)
+- Nueva columna `usuarios.es_developer`. La cuenta (`developer` por defecto, variable `DEV_USUARIO`) entra por el login de **cualquier** área del personal (Desarrollo Social, ventanilla, Recaudación, transportistas, chofer) y actúa como jefe de esa área.
+- No aparece en las listas de «Personal», así que ningún jefe puede desactivarla ni restablecer su contraseña. No ve tutoriales obligatorios (sí con el botón «Tutorial»).
+- Se crea sola en el primer arranque y después de un reset de fábrica, o en cualquier arranque si se define `DEV_PASSWORD` y todavía no existe.
+- Pruebas: sección H de `tests/dic2026.test.js` (139 pruebas en total).

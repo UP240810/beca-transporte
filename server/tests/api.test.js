@@ -117,13 +117,14 @@ after(() => {
 // =====================================================================
 describe("1. Arranque y base de datos (lo que podía borrar datos reales)", () => {
   it("de fábrica: 19 rutas y SOLO 3 jefes (Andrés, transportistas y Desarrollo Social); sin duplicar si se repite", () => {
-    const antes = db.prepare("SELECT usuario, rol, es_jefe FROM usuarios WHERE es_jefe = 1 ORDER BY usuario").all();
+    const antes = db.prepare("SELECT usuario, rol, es_jefe FROM usuarios WHERE es_jefe = 1 AND es_developer = 0 ORDER BY usuario").all();
     assert.deepEqual(antes.map((u) => [u.usuario, u.rol]), [
       ["andres", "recaudacion"], ["jefe.desarrollo", "desarrollo_social"], ["jefe.transportistas", "admin_transportistas"],
     ]);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM rutas").get().n, 19);
     asegurarBootstrap();
-    assert.equal(db.prepare("SELECT COUNT(*) n FROM usuarios WHERE es_jefe = 1").get().n, 3);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM usuarios WHERE es_jefe = 1 AND es_developer = 0").get().n, 3);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM usuarios WHERE es_developer = 1").get().n, 1, "una sola cuenta de desarrollo");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM rutas").get().n, 19);
   });
 

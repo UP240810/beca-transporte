@@ -427,3 +427,44 @@ describe("F. Periodo de inscripción configurable", () => {
     assert.equal((await call("GET", "/config/publica")).data.inscripciones.abierta, true);
   });
 });
+
+// =====================================================================
+describe("H. Cuenta maestra de desarrollo", () => {
+  it("se crea en el primer arranque y entra por el login de cualquier área, como jefe de esa área", async () => {
+    const dev = db.prepare(`SELECT usuario, es_developer FROM usuarios WHERE es_developer = 1`).get();
+    assert.ok(dev, "existe la cuenta de desarrollo");
+    for (const rol of ["recaudacion", "ventanilla", "camionero", "desarrollo_social", "admin_transportistas"]) {
+      const r = await call("POST", "/auth/staff/login", { body: { usuario: dev.usuario, password: PASS, rol }, ip: "10.9.8.1" });
+      assert.equal(r.status, 200, `${rol}: ${r.text}`);
+      assert.equal(r.data.rol, rol); assert.equal(r.data.esJefe, true);
+      const yo = await call("GET", "/auth/yo", { token: r.data.token });
+      assert.equal(yo.data.rol, rol); assert.equal(yo.data.tutorialPendiente, false);
+    }
+  });
+
+  it("puede usar las pantallas de cada área y no aparece en «Personal»", async () => {
+    const dev = db.prepare(`SELECT usuario FROM usuarios WHERE es_developer = 1`).get().usuario;
+    const tDS = (await call("POST", "/auth/staff/login", { body: { usuario: dev, password: PASS, rol: "desarrollo_social" }, ip: "10.9.8.2" })).data.token;
+    assert.equal((await call("GET", "/solicitudes", { token: tDS })).status, 200);
+    const tRec = (await call("POST", "/auth/staff/login", { body: { usuario: dev, password: PASS, rol: "recaudacion" }, ip: "10.9.8.2" })).data.token;
+    const pers = await call("GET", "/personal", { token: tRec });
+    assert.equal(pers.status, 200);
+    assert.ok(!pers.data.personal.some((p) => p.usuario === dev), "no se lista");
+    const tVen = (await call("POST", "/auth/staff/login", { body: { usuario: dev, password: PASS, rol: "ventanilla" }, ip: "10.9.8.2" })).data.token;
+    assert.equal((await call("GET", "/recargas/hoy", { token: tVen })).status, 200);
+    assert.equal((await call("GET", "/solicitudes", { token: tVen })).status, 403, "como ventanilla no ve lo de Desarrollo Social");
+  });
+
+  it("un jefe normal no puede desactivarla ni restablecer su contraseña", async () => {
+    const dev = db.prepare(`SELECT id FROM usuarios WHERE es_developer = 1`).get();
+    assert.equal((await call("POST", `/personal/${dev.id}/reset-password`, { token: S.ds || S.recau })).status, 404);
+  });
+
+  it("al cambiar su contraseña sigue en la misma área", async () => {
+    const dev = db.prepare(`SELECT usuario FROM usuarios WHERE es_developer = 1`).get().usuario;
+    const t = (await call("POST", "/auth/staff/login", { body: { usuario: dev, password: PASS, rol: "admin_transportistas" }, ip: "10.9.8.3" })).data.token;
+    const r = await call("POST", "/auth/cambiar-password", { token: t, body: { actual: PASS, nueva: "Dev-Clave-Nueva-2026" }, ip: "10.9.8.3" });
+    assert.equal(r.status, 200, r.text);
+    assert.equal((await call("GET", "/auth/yo", { token: r.data.token })).data.rol, "admin_transportistas");
+  });
+});

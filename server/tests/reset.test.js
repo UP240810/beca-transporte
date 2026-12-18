@@ -32,7 +32,7 @@ before(() => { console.log = () => {}; console.warn = () => {}; asegurarBootstra
 after(() => { console.log = log; console.warn = warn; try { db.close(); } catch { /* ok */ } fs.rmSync(TMP, { recursive: true, force: true }); });
 
 describe("Reinicio de fábrica", () => {
-  it("borra alumnos, personal y datos; deja SOLO los 3 jefes y las 19 rutas, y guarda una copia previa", async () => {
+  it("borra alumnos, personal y datos; deja SOLO los 3 jefes, la cuenta de desarrollo y las 19 rutas, y guarda una copia previa", async () => {
     ensuciar();
     db.prepare(`UPDATE rutas SET costo_por_viaje = 18 WHERE id = 1`).run();
     assert.ok(n("usuarios") > 3 && n("alumnos") === 1);
@@ -43,10 +43,10 @@ describe("Reinicio de fábrica", () => {
     assert.equal(n("recargas"), 0);
     assert.equal(n("solicitudes"), 0);
     assert.equal(n("viajes_consumidos"), 0);
-    assert.equal(n("usuarios"), 3);
+    assert.equal(n("usuarios"), 4, "3 jefes + la cuenta maestra de desarrollo");
     assert.deepEqual(
-      db.prepare(`SELECT usuario, rol, es_jefe FROM usuarios ORDER BY usuario`).all().map((u) => [u.usuario, u.rol, u.es_jefe]),
-      [["andres", "recaudacion", 1], ["jefe.desarrollo", "desarrollo_social", 1], ["jefe.transportistas", "admin_transportistas", 1]]
+      db.prepare(`SELECT usuario, rol, es_jefe, es_developer FROM usuarios ORDER BY usuario`).all().map((u) => [u.usuario, u.rol, u.es_jefe, u.es_developer]),
+      [["andres", "recaudacion", 1, 0], ["developer", "desarrollo_social", 1, 1], ["jefe.desarrollo", "desarrollo_social", 1, 0], ["jefe.transportistas", "admin_transportistas", 1, 0]]
     );
     assert.equal(n("rutas"), 19);
     assert.equal(db.prepare(`SELECT COUNT(*) n FROM rutas WHERE costo_por_viaje <> 0`).get().n, 0, "los precios vuelven a 0 (Desarrollo Social los confirma)");
@@ -67,7 +67,7 @@ describe("Reinicio de fábrica", () => {
     process.env.RESET_FABRICA = "piloto-1";
     await resetSiSolicitado();                       // 1.er arranque con la variable → borra
     assert.equal(n("alumnos"), 0);
-    assert.equal(n("usuarios"), 3);
+    assert.equal(n("usuarios"), 4);
 
     ensuciar();                                       // el piloto empieza: se crean datos reales
     await resetSiSolicitado();                       // reinicio del servidor con la variable aún puesta → NO borra

@@ -38,7 +38,7 @@ router.get("/", authRequired(ROLES_STAFF), (req, res) => {
   const filas = soyJefe
     ? db.prepare(`
         SELECT id, usuario, nombre, correo, activo, es_jefe, creado_en
-        FROM usuarios WHERE rol = ?
+        FROM usuarios WHERE rol = ? AND es_developer = 0
         ORDER BY es_jefe DESC, nombre COLLATE NOCASE
       `).all(regla.crea)
     : [];
@@ -110,7 +110,7 @@ router.patch("/:id/activo", authRequired(ROLES_STAFF), soloJefe, (req, res) => {
   const id = Number(req.params.id);
   const activo = req.body?.activo === true || req.body?.activo === 1 || req.body?.activo === "1";
 
-  const fila = db.prepare(`SELECT * FROM usuarios WHERE id = ? AND rol = ?`).get(id, req.regla.crea);
+  const fila = db.prepare(`SELECT * FROM usuarios WHERE id = ? AND rol = ? AND es_developer = 0`).get(id, req.regla.crea);
   if (!fila) return res.status(404).json({ error: "Persona no encontrada en tu área." });
   if (fila.id === req.user.id) return res.status(400).json({ error: "No puedes desactivar tu propia cuenta." });
   if (fila.es_jefe) return res.status(400).json({ error: "No se puede desactivar a un jefe de área." });
@@ -122,7 +122,7 @@ router.patch("/:id/activo", authRequired(ROLES_STAFF), soloJefe, (req, res) => {
 /** Restablecer la contraseña de alguien de tu equipo (la tuya la cambias en "Mi cuenta"). */
 router.post("/:id/reset-password", authRequired(ROLES_STAFF), soloJefe, (req, res) => {
   const id = Number(req.params.id);
-  const fila = db.prepare(`SELECT * FROM usuarios WHERE id = ? AND rol = ?`).get(id, req.regla.crea);
+  const fila = db.prepare(`SELECT * FROM usuarios WHERE id = ? AND rol = ? AND es_developer = 0`).get(id, req.regla.crea);
   if (!fila) return res.status(404).json({ error: "Persona no encontrada en tu área." });
   if (fila.id === req.user.id || fila.es_jefe) {
     return res.status(400).json({ error: "La contraseña de un jefe se cambia desde Mi cuenta." });

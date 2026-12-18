@@ -33,6 +33,32 @@ const JEFES = [
   ["jefe.desarrollo", "desarrollo_social", "Jefe de Desarrollo Social"],
 ];
 
+// Cuenta maestra de desarrollo (soporte técnico): entra por el login de CUALQUIER área del
+// personal y actúa como jefe de esa área. No aparece en las listas de «Personal», así que
+// ningún jefe puede desactivarla ni cambiarle la contraseña. Se crea:
+//   - al arrancar por primera vez / después de un reset de fábrica, o
+//   - en cualquier arranque si se define DEV_PASSWORD y todavía no existe.
+// Usuario: DEV_USUARIO (por defecto "developer"). Contraseña: DEV_PASSWORD, BOOTSTRAP_PASSWORD o aleatoria.
+function asegurarDeveloper({ forzar = false } = {}) {
+  const existe = db.prepare(`SELECT id FROM usuarios WHERE es_developer = 1`).get();
+  if (existe) return null;
+  const passEnv = process.env.DEV_PASSWORD;
+  if (!forzar && !passEnv) return null;
+  if (passEnv && passEnv.length < 12) throw new Error("DEV_PASSWORD debe tener al menos 12 caracteres.");
+  const usuario = String(process.env.DEV_USUARIO || "developer").trim().toLowerCase();
+  if (db.prepare(`SELECT id FROM usuarios WHERE usuario = ?`).get(usuario)) {
+    console.warn(`[bootstrap] No se creó la cuenta de desarrollo: el usuario "${usuario}" ya existe.`);
+    return null;
+  }
+  const pass = passEnv || process.env.BOOTSTRAP_PASSWORD || generarPassword(14);
+  db.prepare(`INSERT INTO usuarios (usuario, password_hash, rol, nombre, es_jefe, es_developer) VALUES (?, ?, 'desarrollo_social', 'Desarrollo (soporte)', 1, 1)`)
+    .run(usuario, bcrypt.hashSync(pass, 10));
+  console.log(`\n[bootstrap] Cuenta maestra de desarrollo creada: ${usuario}` +
+    (passEnv || process.env.BOOTSTRAP_PASSWORD ? " (contraseña de la variable de entorno)" : `   contraseña temporal: ${pass}`));
+  console.log("[bootstrap] Entra por el login de cualquier área. Cambia la contraseña en «Mi cuenta».\n");
+  return { usuario, pass };
+}
+
 function asegurarBootstrap() {
   const { n: rutas } = db.prepare(`SELECT COUNT(*) AS n FROM rutas`).get();
   if (rutas === 0) {
@@ -42,7 +68,7 @@ function asegurarBootstrap() {
   }
 
   const { n: personal } = db.prepare(`SELECT COUNT(*) AS n FROM usuarios WHERE rol <> 'alumno'`).get();
-  if (personal > 0) return;
+  if (personal > 0) { asegurarDeveloper(); return; }
 
   const fija = process.env.BOOTSTRAP_PASSWORD;
   if (fija && fija.length < 10) {
@@ -67,6 +93,7 @@ function asegurarBootstrap() {
     creadas.forEach((c) => console.log(`   ${c.usuario.padEnd(22)} ${c.pass}`));
   }
   console.log("");
+  asegurarDeveloper({ forzar: true });
 }
 
-module.exports = { asegurarBootstrap };
+module.exports = { asegurarBootstrap, asegurarDeveloper };
